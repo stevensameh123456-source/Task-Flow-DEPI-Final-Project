@@ -1,0 +1,12 @@
+TaskFlow Gantt theme update
+
+Updated file:
+TaskFlow.Web/Views/Gantt/Index.cshtml
+
+Changes:
+- Improved Gantt chart styling for both Bootstrap light and dark themes.
+- Added theme-aware colors for timeline grid, headers, date labels, today marker, popup, filters, controls, panels, and dependency section.
+- Preserved the existing Gantt page markup and JavaScript behavior.
+- Escaped the two responsive CSS at-rules as @@media because this stylesheet is inside a Razor .cshtml view.
+
+Note: This environment does not have the .NET SDK installed, so a dotnet build could not be run here. Please open the solution in Visual Studio and run Build > Rebuild Solution.

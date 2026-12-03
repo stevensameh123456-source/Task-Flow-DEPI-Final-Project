@@ -1,0 +1,119 @@
+@model AnalyticsProjectVM
+@{
+    ViewData["Title"] = Model.Project.Name + " - Analytics";
+    var d = Model.Data;
+    var order = new[] { WorkStatus.ToDo, WorkStatus.InProgress, WorkStatus.Review, WorkStatus.Done };
+    var labels = new[] { "To Do", "In Progress", "Review", "Done" };
+    var counts = order.Select(s => d.Status.Counts.GetValueOrDefault(s)).ToArray();
+}
+<div class="pg-head">
+    <div>
+        <div class="crumbs"><a asp-action="Index">Analytics</a> <i class="fa-solid fa-chevron-right"></i> <span>@Model.Project.Name</span></div>
+        <h1 class="pg-title"><span class="key-badge me-2">@Model.Project.Key</span>@Model.Project.Name</h1>
+        <p class="pg-sub">@d.From.ToString("MMM dd, yyyy") – @d.To.ToString("MMM dd, yyyy")</p>
+    </div>
+    <div class="d-flex gap-2">
+        <div class="dropdown">
+            <button class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown">Switch project</button>
+            <ul class="dropdown-menu dropdown-menu-end tf-dropdown">
+                @foreach (var p in Model.AllProjects)
+                {
+                    <li><a class="dropdown-item @(p.Project.Id == Model.Project.Id ? "active" : "")" asp-action="Project" asp-route-id="@p.Project.Id">@p.Project.Key · @p.Project.Name</a></li>
+                }
+            </ul>
+        </div>
+        <a asp-controller="Board" asp-action="Kanban" asp-route-id="@Model.Project.Id" class="btn btn-primary"><i class="fa-solid fa-table-columns me-2"></i>Board</a>
+    </div>
+</div>
+
+<form method="get" asp-action="Project" asp-route-id="@Model.Project.Id" class="tf-card mb-3 row g-2 align-items-end">
+    <div class="col-md-4"><label class="form-label small">From</label><input type="date" name="from" class="form-control" value="@d.From.ToString("yyyy-MM-dd")" /></div>
+    <div class="col-md-4"><label class="form-label small">To</label><input type="date" name="to" class="form-control" value="@d.To.ToString("yyyy-MM-dd")" /></div>
+    <div class="col-md-4"><button class="btn btn-outline-primary w-100">Apply period</button></div>
+</form>
+
+<div class="row g-3 mb-3">
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon green"><i class="fa-solid fa-circle-check"></i></div><div><strong>@d.Status.CompletionPercent.ToString("0")%</strong><span>@d.Status.Done of @d.Status.Total tasks done</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon red"><i class="fa-solid fa-triangle-exclamation"></i></div><div><strong>@d.Status.Overdue</strong><span>Overdue tasks</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon orange"><i class="fa-regular fa-user"></i></div><div><strong>@d.Status.UnassignedOpen</strong><span>Open and unassigned</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon blue"><i class="fa-regular fa-clock"></i></div><div><strong>@UserExtensions.Minutes(d.LoggedMinutes)</strong><span>Logged of @UserExtensions.Minutes(d.EstimatedMinutes) estimated</span></div></div></div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-4"><div class="dash-card"><h3>Tasks by status</h3><div class="chart-box"><canvas id="statusChart"></canvas></div></div></div>
+    <div class="col-lg-8"><div class="dash-card"><h3>Burndown <small class="text-muted fw-normal">(open tasks left vs the ideal line)</small></h3><div class="chart-box"><canvas id="burndownChart"></canvas></div></div></div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6"><div class="dash-card"><h3>Burnup <small class="text-muted fw-normal">(scope vs completed)</small></h3><div class="chart-box"><canvas id="burnupChart"></canvas></div></div></div>
+    <div class="col-lg-6">
+        <div class="dash-card">
+            <h3>Workload per person</h3>
+            @if (!d.Workload.Any()) { <p class="text-muted small mb-0">No tasks yet.</p> }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table tf-table align-middle mb-0">
+                        <thead><tr><th>Person</th><th class="text-center">Open</th><th class="text-center">Done</th><th class="text-center">Overdue</th><th class="text-end">Logged</th></tr></thead>
+                        <tbody>
+                        @foreach (var w in d.Workload.OrderByDescending(w => w.OpenTasks))
+                        {
+                            <tr>
+                                <td>@w.Name</td>
+                                <td class="text-center">@w.OpenTasks</td>
+                                <td class="text-center">@w.DoneTasks</td>
+                                <td class="text-center @(w.OverdueTasks > 0 ? "text-danger fw-semibold" : "")">@w.OverdueTasks</td>
+                                <td class="text-end">@UserExtensions.Minutes(w.LoggedMinutes)</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <script>
+        (function () {
+            var burndown = @Json.Serialize(d.Burndown);
+            var burnup = @Json.Serialize(d.Burnup);
+            var statusLabels = @Json.Serialize(labels);
+            var statusCounts = @Json.Serialize(counts);
+            var label = function (x) { return String(x.date).slice(5, 10); };
+            var grid = { color: 'rgba(140,140,170,.15)' };
+
+            new Chart(document.getElementById('statusChart'), {
+                type: 'doughnut',
+                data: { labels: statusLabels, datasets: [{ data: statusCounts, backgroundColor: ['#8b8aa3', '#6c5ce7', '#f7931e', '#2fbd88'], borderWidth: 0 }] },
+                options: { maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'bottom' } } }
+            });
+
+            new Chart(document.getElementById('burndownChart'), {
+                type: 'line',
+                data: {
+                    labels: burndown.map(label),
+                    datasets: [
+                        { label: 'Remaining', data: burndown.map(function (x) { return x.remaining; }), borderColor: '#6c5ce7', backgroundColor: 'rgba(108,92,231,.12)', fill: true, tension: .25 },
+                        { label: 'Ideal', data: burndown.map(function (x) { return x.ideal; }), borderColor: '#8b8aa3', borderDash: [6, 6], pointRadius: 0 }
+                    ]
+                },
+                options: { maintainAspectRatio: false, scales: { y: { beginAtZero: true, grid: grid }, x: { grid: grid } } }
+            });
+
+            new Chart(document.getElementById('burnupChart'), {
+                type: 'line',
+                data: {
+                    labels: burnup.map(label),
+                    datasets: [
+                        { label: 'Scope', data: burnup.map(function (x) { return x.scope; }), borderColor: '#f7931e', tension: .25 },
+                        { label: 'Completed', data: burnup.map(function (x) { return x.completed; }), borderColor: '#2fbd88', backgroundColor: 'rgba(47,189,136,.12)', fill: true, tension: .25 }
+                    ]
+                },
+                options: { maintainAspectRatio: false, scales: { y: { beginAtZero: true, grid: grid }, x: { grid: grid } } }
+            });
+        })();
+    </script>
+}

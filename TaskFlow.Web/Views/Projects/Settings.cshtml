@@ -1,0 +1,101 @@
+@model ProjectSettingsVM
+@{
+    ViewData["Title"] = Model.Project.Name + " - Settings";
+    var columns = Model.Board.Columns.OrderBy(c => c.Position).ToList();
+}
+<div class="pg-head">
+    <div>
+        <div class="crumbs"><a asp-controller="Workspaces" asp-action="Details" asp-route-id="@Model.Workspace.Id">@Model.Workspace.Name</a> <i class="fa-solid fa-chevron-right"></i> <span>@Model.Project.Name</span></div>
+        <h1 class="pg-title"><span class="key-badge me-2">@Model.Project.Key</span>@Model.Project.Name @if (Model.Project.IsArchived) { <span class="chip ms-2">Archived</span> }</h1>
+        <p class="pg-sub">Project settings and board columns.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a asp-controller="Board" asp-action="Kanban" asp-route-id="@Model.Project.Id" class="btn btn-primary"><i class="fa-solid fa-table-columns me-2"></i>Open board</a>
+        <a asp-controller="Analytics" asp-action="Project" asp-route-id="@Model.Project.Id" class="btn btn-outline-primary"><i class="fa-solid fa-chart-line me-2"></i>Analytics</a>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="tf-card mb-3">
+            <h6 class="mb-3">Details</h6>
+            <form asp-action="Update" asp-route-id="@Model.Project.Id" method="post">
+                <div class="mb-3"><label class="form-label">Name</label><input name="Name" class="form-control" value="@Model.Project.Name" maxlength="150" @(Model.CanEdit ? "" : "disabled") /></div>
+                <div class="mb-3"><label class="form-label">Description</label><textarea name="Description" class="form-control" rows="3" maxlength="1000" @(Model.CanEdit ? "" : "disabled")>@Model.Project.Description</textarea></div>
+                <div class="small text-muted mb-3">Template: <b>@Model.Project.Template</b> · Created @Model.Project.CreatedAt.ToString("MMM dd, yyyy")</div>
+                @if (Model.CanEdit) { <button class="btn btn-primary">Save changes</button> }
+            </form>
+        </div>
+
+        @if (Model.CanEdit || Model.CanDelete)
+        {
+            <div class="tf-card danger-zone">
+                <h6 class="mb-3 text-danger">Danger zone</h6>
+                @if (Model.CanEdit)
+                {
+                    <form asp-action="Archive" asp-route-id="@Model.Project.Id" method="post" class="mb-2">
+                        <input type="hidden" name="archived" value="@((!Model.Project.IsArchived).ToString().ToLower())" />
+                        <button class="btn btn-outline-warning w-100"><i class="fa-solid fa-box-archive me-2"></i>@(Model.Project.IsArchived ? "Restore the project" : "Archive the project (read-only)")</button>
+                    </form>
+                }
+                @if (Model.CanDelete)
+                {
+                    <form asp-action="Delete" asp-route-id="@Model.Project.Id" method="post" data-confirm="Delete this project with all its tasks, comments, files and time entries? This cannot be undone.">
+                        <button class="btn btn-outline-danger w-100"><i class="fa-solid fa-trash me-2"></i>Delete the project</button>
+                    </form>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="col-lg-7">
+        <div class="tf-card">
+            <h6 class="mb-3">Board columns <span class="count">@columns.Count</span></h6>
+            <p class="text-muted small">Columns group the tasks of the board (for example by phase). The workflow status of a task (To Do → In Progress → Review → Done) is separate.</p>
+            <div class="table-responsive">
+                <table class="table tf-table align-middle">
+                    <thead><tr><th style="width:60px">#</th><th>Name</th><th>WIP limit</th><th>Tasks</th><th class="text-end">Actions</th></tr></thead>
+                    <tbody>
+                    @for (var i = 0; i < columns.Count; i++)
+                    {
+                        var c = columns[i];
+                        <tr>
+                            <td class="text-muted">@(i + 1)</td>
+                            <td>
+                                @if (Model.CanManageBoards)
+                                {
+                                    <form asp-action="RenameColumn" asp-route-id="@Model.Project.Id" method="post" class="d-flex gap-2 m-0">
+                                        <input type="hidden" name="columnId" value="@c.Id" />
+                                        <input name="name" class="form-control form-control-sm" value="@c.Name" maxlength="100" />
+                                        <input name="wipLimit" type="number" min="1" class="form-control form-control-sm" style="max-width:90px" value="@c.WipLimit" placeholder="∞" title="WIP limit (positive number)" />
+                                        <button class="btn btn-sm btn-outline-secondary" title="Save column"><i class="fa-solid fa-check"></i></button>
+                                    </form>
+                                }
+                                else { <b>@c.Name</b> }
+                            </td>
+                            <td>@(c.WipLimit?.ToString() ?? "Unlimited")</td>
+                            <td>@Model.TasksPerColumn.GetValueOrDefault(c.Id)</td>
+                            <td class="text-end text-nowrap">
+                                @if (Model.CanManageBoards)
+                                {
+                                    <form asp-action="MoveColumn" asp-route-id="@Model.Project.Id" method="post" class="d-inline"><input type="hidden" name="columnId" value="@c.Id" /><input type="hidden" name="position" value="@(c.Position - 1)" /><button class="btn btn-sm btn-outline-secondary" title="Move left" disabled="@(i == 0)"><i class="fa-solid fa-arrow-up"></i></button></form>
+                                    <form asp-action="MoveColumn" asp-route-id="@Model.Project.Id" method="post" class="d-inline"><input type="hidden" name="columnId" value="@c.Id" /><input type="hidden" name="position" value="@(c.Position + 1)" /><button class="btn btn-sm btn-outline-secondary" title="Move right" disabled="@(i == columns.Count - 1)"><i class="fa-solid fa-arrow-down"></i></button></form>
+                                    <form asp-action="DeleteColumn" asp-route-id="@Model.Project.Id" method="post" class="d-inline" data-confirm="Delete the column '@c.Name'?"><input type="hidden" name="columnId" value="@c.Id" /><button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button></form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            @if (Model.CanManageBoards)
+            {
+                <form asp-action="AddColumn" asp-route-id="@Model.Project.Id" method="post" class="d-flex gap-2">
+                    <input name="Name" class="form-control" placeholder="New column name" maxlength="100" required />
+                    <input name="WipLimit" type="number" min="1" class="form-control" style="max-width:130px" placeholder="WIP limit" />
+                    <button class="btn btn-primary text-nowrap"><i class="fa-solid fa-plus me-1"></i>Add column</button>
+                </form>
+            }
+        </div>
+    </div>
+</div>

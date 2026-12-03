@@ -1,50 +1,35 @@
-﻿using System.ComponentModel.DataAnnotations;
+namespace TaskFlow.Data.Entities;
 
-namespace TaskFlow.Data.Entities
+public class Project
 {
-    public class Project
-    {
-        public int Id { get; set; }
+    public int Id { get; set; }
+    public int WorkspaceId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    /// <summary>Short unique code inside the workspace, e.g. "WEB".</summary>
+    public string Key { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public ProjectTemplate Template { get; set; }
+    public bool IsArchived { get; set; }
+    public string CreatedById { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public List<Board> Boards { get; set; } = new();
+}
 
-        [Required]
-        [StringLength(150, MinimumLength = 3)]
-        public string Name { get; set; } = string.Empty;
+public class Board
+{
+    public int Id { get; set; }
+    public int ProjectId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Position { get; set; }
+    public List<Column> Columns { get; set; } = new();
+}
 
-        [StringLength(1000)]
-        public string? Description { get; set; }
-
-        [Required]
-        public DateTime StartDate { get; set; }
-
-        public DateTime? EndDate { get; set; }
-
-        [Required]
-        public ProjectStatus Status { get; set; } = ProjectStatus.Planning;
-
-        // Workspace Relationship
-        [Required]
-        public int WorkspaceId { get; set; }
-
-        public Workspace Workspace { get; set; } = null!;
-
-        // Project Manager Relationship
-        [Required]
-        public int ProjectManagerId { get; set; }
-
-        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-
-        public ApplicationUser ProjectManager { get; set; } = null!;
-
-        // Project Teams
-        public ICollection<Team> Teams { get; set; }
-            = new List<Team>();
-
-        // Project Boards
-        public ICollection<Board> Boards { get; set; }
-            = new List<Board>();
-
-        // Project Tags
-        public ICollection<Tag> Tags { get; set; }
-            = new List<Tag>();
-    }
+public class Column
+{
+    public int Id { get; set; }
+    public int BoardId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Position { get; set; }
+    /// <summary>Optional work-in-progress cap; null means unlimited.</summary>
+    public int? WipLimit { get; set; }
 }

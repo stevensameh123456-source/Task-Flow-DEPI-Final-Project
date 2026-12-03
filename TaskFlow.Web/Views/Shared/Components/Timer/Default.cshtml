@@ -1,0 +1,10 @@
+@model TimerPillVM
+<div class="tf-timer" title="Timer running">
+    <i class="fa-solid fa-circle-play"></i>
+    <a asp-controller="Tasks" asp-action="Details" asp-route-id="@Model.TaskId" class="tf-timer-title">@Model.Title</a>
+    <span class="tf-timer-clock" data-start="@Model.StartedAtUtc.ToString("o")">00:00:00</span>
+    <form asp-controller="Time" asp-action="Stop" method="post" class="m-0">
+        <input type="hidden" name="returnUrl" value="@(Context.Request.Path + Context.Request.QueryString)" />
+        <button type="submit" class="tf-timer-stop" title="Stop the timer"><i class="fa-solid fa-stop"></i></button>
+    </form>
+</div>

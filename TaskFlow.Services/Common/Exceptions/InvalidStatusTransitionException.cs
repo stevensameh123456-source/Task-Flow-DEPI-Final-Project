@@ -1,8 +1,10 @@
-﻿using System;
+using TaskFlow.Data.Entities;
 
-public class Class1
+namespace TaskFlow.Services.Common.Exceptions;
+
+/// <summary>The workflow does not allow this status change (for example To Do straight to Done).</summary>
+public class InvalidStatusTransitionException : BusinessRuleException
 {
-	public Class1()
-	{
-	}
+    public InvalidStatusTransitionException(WorkStatus from, WorkStatus to)
+        : base($"A task cannot go from '{from}' to '{to}'.") { }
 }

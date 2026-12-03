@@ -1,0 +1,11 @@
+@model WorkStatus
+@{
+    var (css, text) = Model switch
+    {
+        WorkStatus.ToDo => ("todo", "To Do"),
+        WorkStatus.InProgress => ("progress", "In Progress"),
+        WorkStatus.Review => ("review", "Review"),
+        _ => ("done", "Done")
+    };
+}
+<span class="st-badge st-@css">@text</span>

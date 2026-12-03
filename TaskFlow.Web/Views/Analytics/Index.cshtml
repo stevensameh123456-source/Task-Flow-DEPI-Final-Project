@@ -1,0 +1,37 @@
+@model AnalyticsIndexVM
+@{
+    ViewData["Title"] = "Analytics";
+}
+<div class="pg-head"><div><h1 class="pg-title">Analytics</h1><p class="pg-sub">Progress, workload, burndown and the performance of the team.</p></div></div>
+
+@if (!Model.Projects.Any())
+{
+    <div class="empty-state"><i class="fa-solid fa-chart-line"></i><p>Analytics need a project with tasks.</p><a asp-controller="Projects" asp-action="Create" class="btn btn-primary btn-sm">Create a project</a></div>
+}
+else
+{
+    <div class="row g-3 mb-4">
+        @foreach (var p in Model.Projects)
+        {
+            <div class="col-md-6 col-xl-4">
+                <a asp-action="Project" asp-route-id="@p.Project.Id" class="tf-card d-block text-decoration-none h-100 hover-lift">
+                    <div class="d-flex align-items-center gap-2 mb-2"><span class="key-badge">@p.Project.Key</span><b class="text-truncate">@p.Project.Name</b></div>
+                    <small class="text-muted d-block mb-3">@p.Workspace.Name</small>
+                    <div class="d-flex justify-content-between small mb-1"><span>@p.Done / @p.Total done</span><b>@p.Percent%</b></div>
+                    <div class="progress progress-thin"><div class="progress-bar bg-success" style="width:@(p.Percent)%"></div></div>
+                </a>
+            </div>
+        }
+    </div>
+}
+
+@if (Model.Workspaces.Any())
+{
+    <h6 class="group-title">Employee performance</h6>
+    <div class="d-flex flex-wrap gap-2">
+        @foreach (var w in Model.Workspaces)
+        {
+            <a asp-action="Performance" asp-route-workspaceId="@w.Id" class="btn btn-outline-primary"><i class="fa-solid fa-ranking-star me-2"></i>@w.Name</a>
+        }
+    </div>
+}

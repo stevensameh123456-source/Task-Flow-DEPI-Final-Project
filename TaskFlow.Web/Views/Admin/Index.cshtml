@@ -1,77 +1,31 @@
-﻿@{
-    ViewData["Title"] = "Admin Dashboard - Workspaces & Projects";
+@{
+    ViewData["Title"] = "System Admin";
 }
-
-<div class="container-fluid mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2><i class="bi bi-speedometer2"></i> Admin Control Panel</h2>
-    </div>
-
-    <!-- Quick Stats Summary -->
-    <div class="row mb-4">
-        <div class="col-md-4">
-            <div class="card text-white bg-dark mb-3">
-                <div class="card-body">
-                    <h5 class="card-title">Total Projects</h5>
-                    <p class="card-text display-6">12</p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card text-white bg-secondary mb-3">
-                <div class="card-body">
-                    <h5 class="card-title">Active Boards</h5>
-                    <p class="card-text display-6">24</p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card text-white bg-info mb-3">
-                <div class="card-body">
-                    <h5 class="card-title">Custom Columns</h5>
-                    <p class="card-text display-6">5</p>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Default Project Boards & Columns Setup -->
-    <div class="card shadow-sm">
-        <div class="card-header bg-light">
-            <h5 class="mb-0">Default Board Columns Configuration</h5>
-        </div>
-        <div class="card-body">
-            <p class="text-muted">Configure default status columns for new project boards:</p>
-            <table class="table table-bordered table-hover">
-                <thead class="table-dark">
-                    <tr>
-                        <th>#</th>
-                        <th>Column Name</th>
-                        <th>Default Status</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td>1</td>
-                        <td>To Do</td>
-                        <td><span class="badge bg-secondary">Initial</span></td>
-                        <td><button class="btn btn-sm btn-outline-primary">Edit</button></td>
-                    </tr>
-                    <tr>
-                        <td>2</td>
-                        <td>In Progress</td>
-                        <td><span class="badge bg-warning text-dark">Active</span></td>
-                        <td><button class="btn btn-sm btn-outline-primary">Edit</button></td>
-                    </tr>
-                    <tr>
-                        <td>3</td>
-                        <td>Done</td>
-                        <td><span class="badge bg-success">Completed</span></td>
-                        <td><button class="btn btn-sm btn-outline-primary">Edit</button></td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
+<div class="pg-head">
+    <div><span class="badge text-bg-danger mb-2">SUPER ADMIN</span><h1 class="pg-title">System administration</h1><p class="pg-sub">Global overview, account controls and data export.</p></div>
+    <a asp-action="Export" class="btn btn-primary"><i class="fa-solid fa-download me-2"></i>Export JSON backup</a>
 </div>
+<div class="row g-3 mb-4">
+    <div class="col-6 col-xl"><div class="tf-card admin-stat"><span class="admin-stat-icon purple"><i class="fa-solid fa-users"></i></span><small>Registered users</small><strong>@ViewBag.Users</strong></div></div>
+    <div class="col-6 col-xl"><div class="tf-card admin-stat"><span class="admin-stat-icon green"><i class="fa-solid fa-user-check"></i></span><small>Active users</small><strong>@ViewBag.ActiveUsers</strong></div></div>
+    <div class="col-6 col-xl"><div class="tf-card admin-stat"><span class="admin-stat-icon blue"><i class="fa-solid fa-layer-group"></i></span><small>Workspaces</small><strong>@ViewBag.Workspaces</strong></div></div>
+    <div class="col-6 col-xl"><div class="tf-card admin-stat"><span class="admin-stat-icon orange"><i class="fa-solid fa-folder"></i></span><small>Active projects</small><strong>@ViewBag.Projects</strong></div></div>
+    <div class="col-6 col-xl"><div class="tf-card admin-stat"><span class="admin-stat-icon pink"><i class="fa-solid fa-list-check"></i></span><small>Active tasks</small><strong>@ViewBag.Tasks</strong></div></div>
+</div>
+<div class="row g-3">
+    <div class="col-lg-8"><div class="tf-card">
+        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Recently registered users</h5><a asp-action="UsersList" class="btn btn-sm btn-outline-primary">Manage users</a></div>
+        <div class="table-responsive"><table class="table tf-table align-middle mb-0"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>
+        @foreach (var u in (IEnumerable<TaskFlow.Data.Identity.ApplicationUser>)ViewBag.RecentUsers) { <tr><td class="fw-semibold">@u.FullName</td><td>@u.Email</td><td>@u.JobRole</td><td><span class="badge @(u.IsActive ? "text-bg-success" : "text-bg-secondary")">@(u.IsActive ? "Active" : "Disabled")</span></td></tr> }
+        </tbody></table></div>
+    </div></div>
+    <div class="col-lg-4"><div class="tf-card h-100"><h5>Administration tools</h5>
+        <a class="admin-tool" asp-action="UsersList"><i class="fa-solid fa-user-gear"></i><span><b>User management</b><small>View, activate or disable accounts</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+        <a class="admin-tool" asp-action="Export"><i class="fa-solid fa-database"></i><span><b>Data backup</b><small>Download a JSON snapshot</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+        <a class="admin-tool" asp-action="ExportTasksCsv"><i class="fa-solid fa-file-csv"></i><span><b>Export tasks CSV</b><small>Spreadsheet-compatible task export</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+        <a class="admin-tool" asp-action="Settings"><i class="fa-solid fa-sliders"></i><span><b>System settings</b><small>Control new account registration</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+        <div class="admin-tool"><i class="fa-solid fa-receipt"></i><span><b>Plans & billing</b><small>Billing is not connected in this build</small></span><span class="badge text-bg-warning ms-auto">Demo</span></div>
+
+    </div></div>
+</div>
+@section Styles { <link rel="stylesheet" href="~/css/admin.css" asp-append-version="true" /> }

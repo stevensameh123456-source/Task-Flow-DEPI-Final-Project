@@ -1,0 +1,13 @@
+@{
+    ViewData["Title"] = "Workspace invitation";
+}
+<div class="empty-state big">
+    <i class="fa-solid fa-envelope-open-text"></i>
+    <h2>You were invited to a workspace</h2>
+    <p>Accept the invitation to join it. It only works while you are signed in with the e-mail address it was sent to.</p>
+    <form asp-action="Accept" method="post">
+        <input type="hidden" name="Token" value="@ViewBag.Token" />
+        <button class="btn btn-primary btn-lg"><i class="fa-solid fa-check me-2"></i>Accept invitation</button>
+        <a asp-controller="Home" asp-action="Index" class="btn btn-outline-secondary btn-lg">Not now</a>
+    </form>
+</div>
