@@ -1,0 +1,10 @@
+@{
+    ViewData["Title"] = "Oops";
+    var status = (int)ViewBag.Status;
+}
+<div class="empty-state big">
+    <i class="fa-solid @(status == 403 ? "fa-lock" : "fa-compass")"></i>
+    <h2>@(status == 403 ? "You are not allowed to see this" : "We could not find that")</h2>
+    <p>@ViewBag.Message</p>
+    <a asp-controller="Home" asp-action="Index" class="btn btn-primary">Back to the dashboard</a>
+</div>

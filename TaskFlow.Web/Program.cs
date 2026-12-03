@@ -1,170 +1,248 @@
 
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.EntityFrameworkCore;
+using TaskFlow.Data;
 using TaskFlow.Data.Context;
-using TaskFlow.Data.Entities;
-using TaskFlow.Data.Interfaces;
-using TaskFlow.Data.Repositories;
-using TaskFlow.Data.UnitOfWork;
+using TaskFlow.Data.Identity;
+using TaskFlow.Services.Common.Abstractions;
+using TaskFlow.Services.DependencyInjection;
+using TaskFlow.Web.Hubs;
+using TaskFlow.Web.Infrastructure;
 
-namespace TaskFlow.Web
+var builder = WebApplication.CreateBuilder(args);
+
+// ---------- Database ----------
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+                       ?? throw new InvalidOperationException("The connection string 'DefaultConnection' is missing.");
+
+var uploadsFolder = Path.Combine(
+    builder.Environment.ContentRootPath,
+    builder.Configuration["Storage:UploadsFolder"] ?? "App_Data/uploads");
+
+builder.Services.AddTaskFlowData(connectionString, uploadsFolder);
+builder.Services.AddScoped<IAuditLogger, TaskFlow.Web.Infrastructure.EfAuditLogger>();
+
+// ---------- Login (ASP.NET Core Identity) ----------
+builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
 {
-    public class Program
+    options.Password.RequiredLength = 6;
+    options.Password.RequireDigit = true;
+    options.Password.RequireLowercase = true;
+    options.Password.RequireUppercase = true;
+    options.Password.RequireNonAlphanumeric = false;
+    options.User.RequireUniqueEmail = true;
+})
+.AddEntityFrameworkStores<AppDbContext>()
+.AddClaimsPrincipalFactory<AppClaimsPrincipalFactory>();
+
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.LoginPath = "/Account/Login";
+    options.AccessDeniedPath = "/Account/AccessDenied";
+    options.ExpireTimeSpan = TimeSpan.FromDays(14);
+    options.SlidingExpiration = true;
+});
+
+// ---------- Business services ----------
+builder.Services.AddSingleton<ITaskChangeNotifier, SignalRTaskChangeNotifier>();
+builder.Services.AddSingleton<INotificationNotifier, SignalRNotificationNotifier>();
+builder.Services.AddTaskFlowServices();
+builder.Services.AddScoped<UserOverviewService>();
+
+builder.Services.AddSignalR();
+
+builder.Services.AddControllersWithViews(options =>
+{
+    options.Filters.Add(new AuthorizeFilter());
+    options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+    options.Filters.Add<ServiceExceptionFilter>();
+});
+
+var app = builder.Build();
+
+// ---------- Create database + Super Admin + demo data ----------
+using (var scope = app.Services.CreateScope())
+{
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+
+    try
     {
-        public static async Task Main(string[] args)
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        // ---------- Database Connection Diagnostics ----------
+        var connection = db.Database.GetDbConnection();
+
+        logger.LogInformation(
+            "Connected SQL Server: {Server}, Database: {Database}",
+            connection.DataSource,
+            connection.Database
+        );
+
+        // ---------- Create Database ----------
+        var created = await db.Database.EnsureCreatedAsync();
+
+        logger.LogInformation(
+            "EnsureCreated result: {Created}",
+            created
+        );
+
+        // ---------- Create platform roles ----------
+        var roleManager = scope.ServiceProvider
+            .GetRequiredService<RoleManager<IdentityRole>>();
+
+        foreach (var roleName in new[] { "SuperAdmin", "HR" })
         {
-            var builder = WebApplication.CreateBuilder(args);
-
-            // =====================================
-            // 1. Register MVC
-            // =====================================
-
-            builder.Services.AddControllersWithViews();
-
-            // =====================================
-            // 2. Register Database Context
-            // =====================================
-
-            builder.Services.AddDbContext<AppDbContext>(options =>
-                options.UseSqlServer(
-                    builder.Configuration.GetConnectionString("DefaultConnection")
-                )
-            );
-
-            // =====================================
-            // Register Existing UI Services from main
-            // =====================================
-
-            builder.Services.AddScoped<
-                TaskFlow.Web.Mock.IWorkspaceUiService,
-                TaskFlow.Web.Mock.FakeWorkspaceUiService>();
-
-            builder.Services.AddScoped<
-                TaskFlow.Web.Mock.ITeamUiService,
-                TaskFlow.Web.Mock.FakeTeamUiService>();
-
-            // =====================================
-            // 3. Register Repository & Unit of Work
-            // =====================================
-
-            builder.Services.AddScoped(
-                typeof(IGenericRepository<>),
-                typeof(GenericRepository<>)
-            );
-
-            builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
-
-            // =====================================
-            // 4. Configure ASP.NET Core Identity
-            // =====================================
-
-            builder.Services.AddIdentity<ApplicationUser, IdentityRole<int>>(options =>
+            if (!await roleManager.RoleExistsAsync(roleName))
             {
-                // Password Settings
-                options.Password.RequiredLength = 8;
-                options.Password.RequireDigit = true;
-                options.Password.RequireUppercase = true;
-                options.Password.RequireLowercase = true;
-                options.Password.RequireNonAlphanumeric = true;
+                var createRole = await roleManager.CreateAsync(
+                    new IdentityRole(roleName)
+                );
 
-                // User Settings
-                options.User.RequireUniqueEmail = true;
-
-                // Lockout Settings
-                options.Lockout.DefaultLockoutTimeSpan =
-                    TimeSpan.FromMinutes(15);
-
-                options.Lockout.MaxFailedAccessAttempts = 5;
-                options.Lockout.AllowedForNewUsers = true;
-
-                // Sign In Settings
-                options.SignIn.RequireConfirmedEmail = false;
-            })
-            .AddEntityFrameworkStores<AppDbContext>()
-            .AddDefaultTokenProviders();
-
-            // =====================================
-            // 5. Configure Authentication Cookie
-            // =====================================
-
-            builder.Services.ConfigureApplicationCookie(options =>
-            {
-                options.LoginPath = "/Account/Login";
-                options.AccessDeniedPath = "/Account/AccessDenied";
-
-                options.ExpireTimeSpan = TimeSpan.FromHours(8);
-                options.SlidingExpiration = true;
-            });
-
-            var app = builder.Build();
-
-            // =====================================
-            // 6. Seed Default Roles
-            // =====================================
-
-            using (var scope = app.Services.CreateScope())
-            {
-                var roleManager = scope.ServiceProvider
-                    .GetRequiredService<RoleManager<IdentityRole<int>>>();
-
-                string[] roles =
+                if (!createRole.Succeeded)
                 {
-                    "Employee",
-                    "TeamLeader",
-                    "ProjectManager",
-                    "HR",
-                    "CEO"
+                    throw new InvalidOperationException(
+                        $"Could not create {roleName} role: " +
+                        string.Join("; ",
+                            createRole.Errors.Select(e => e.Description))
+                    );
+                }
+            }
+        }
+
+        // ---------- Create or find Super Admin account ----------
+        var superAdminEmail = builder.Configuration["SuperAdmin:Email"];
+
+        if (!string.IsNullOrWhiteSpace(superAdminEmail))
+        {
+            var userManager = scope.ServiceProvider
+                .GetRequiredService<UserManager<ApplicationUser>>();
+
+            var superAdmin = await userManager.FindByEmailAsync(superAdminEmail);
+
+            // Create account if it does not exist
+            if (superAdmin == null)
+            {
+                superAdmin = new ApplicationUser
+                {
+                    UserName = superAdminEmail,
+                    Email = superAdminEmail,
+                    FullName = "TaskFlow Super Admin",
+                    JobRole = TaskFlow.Data.Entities.JobRole.SystemAdministrator,
+                    EmailConfirmed = true
                 };
 
-                foreach (var role in roles)
+                var createResult = await userManager.CreateAsync(
+                    superAdmin,
+                    "Admin@123"
+                );
+
+                if (!createResult.Succeeded)
                 {
-                    if (!await roleManager.RoleExistsAsync(role))
-                    {
-                        var result = await roleManager.CreateAsync(
-                            new IdentityRole<int>(role)
-                        );
+                    throw new InvalidOperationException(
+                        "Could not create SuperAdmin account: " +
+                        string.Join("; ",
+                            createResult.Errors.Select(e => e.Description))
+                    );
+                }
 
-                        if (!result.Succeeded)
-                        {
-                            var errors = string.Join(
-                                ", ",
-                                result.Errors.Select(e => e.Description)
-                            );
+                logger.LogInformation(
+                    "SuperAdmin account created successfully."
+                );
+            }
 
-                            throw new Exception(
-                                $"Failed to create role {role}: {errors}"
-                            );
-                        }
-                    }
+            // Assign SuperAdmin role
+            if (!await userManager.IsInRoleAsync(superAdmin, "SuperAdmin"))
+            {
+                var roleResult = await userManager.AddToRoleAsync(
+                    superAdmin,
+                    "SuperAdmin"
+                );
+
+                if (!roleResult.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        "Could not assign SuperAdmin role: " +
+                        string.Join("; ",
+                            roleResult.Errors.Select(e => e.Description))
+                    );
                 }
             }
 
-            // =====================================
-            // 7. Configure HTTP Request Pipeline
-            // =====================================
-
-            if (!app.Environment.IsDevelopment())
+            // Set system administrator job title
+            if (superAdmin.JobRole !=
+                TaskFlow.Data.Entities.JobRole.SystemAdministrator)
             {
-                app.UseExceptionHandler("/Home/Error");
-                app.UseHsts();
+                superAdmin.JobRole =
+                    TaskFlow.Data.Entities.JobRole.SystemAdministrator;
+
+                var updateResult = await userManager.UpdateAsync(superAdmin);
+
+                if (!updateResult.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        "Could not update SuperAdmin account: " +
+                        string.Join("; ",
+                            updateResult.Errors.Select(e => e.Description))
+                    );
+                }
             }
 
-            app.UseHttpsRedirection();
-
-            app.UseStaticFiles();
-
-            app.UseRouting();
-
-            // Authentication must come before Authorization
-            app.UseAuthentication();
-
-            app.UseAuthorization();
-
-            app.MapControllerRoute(
-                name: "default",
-                pattern: "{controller=Home}/{action=Index}/{id?}");
-
-            app.Run();
+            logger.LogInformation(
+                "SuperAdmin account is configured for {Email}",
+                superAdminEmail
+            );
         }
+        else
+        {
+            logger.LogWarning(
+                "SuperAdmin email is missing from configuration."
+            );
+        }
+
+        // ---------- Demo data ----------
+        if (app.Environment.IsDevelopment() ||
+            builder.Configuration.GetValue<bool>("Seed:DemoData"))
+        {
+            await DemoDataSeeder.SeedAsync(scope.ServiceProvider, logger);
+        }
+
+        logger.LogInformation(
+            "Database initialization completed successfully."
+        );
+    }
+    catch (Exception ex)
+    {
+        logger.LogCritical(
+            ex,
+            "Database initialization failed: {Error}",
+            ex.Message
+        );
+
+        // Stop application and expose the actual startup error
+        throw;
     }
 }
+
+// ---------- HTTP Pipeline ----------
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Home/Error");
+    app.UseHsts();
+}
+
+app.UseHttpsRedirection();
+app.UseStaticFiles();
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapControllerRoute(
+    name: "default",
+    pattern: "{controller=Home}/{action=Index}/{id?}");
+
+app.MapHub<KanbanHub>("/kanbanHub");
+app.MapHub<NotificationHub>("/notificationHub");
+
+app.Run();

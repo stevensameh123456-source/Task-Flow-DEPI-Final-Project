@@ -1,30 +1,12 @@
-﻿
-using System.ComponentModel.DataAnnotations;
+namespace TaskFlow.Data.Entities;
 
-namespace TaskFlow.Data.Entities
+public class Notification
 {
-    public class Notification
-    {
-        public int Id { get; set; }
-
-        [Required]
-        public int UserId { get; set; }
-
-        public ApplicationUser User { get; set; } = null!;
-
-        [Required]
-        [StringLength(200)]
-        public string Title { get; set; } = string.Empty;
-
-        [Required]
-        [StringLength(1000)]
-        public string Message { get; set; } = string.Empty;
-
-        [Required]
-        public NotificationType Type { get; set; }
-
-        public bool IsRead { get; set; } = false;
-
-        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    }
+    public int Id { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    /// <summary>Where the click goes (for example /tasks/5). Optional.</summary>
+    public string? Link { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public bool IsRead { get; set; }
 }

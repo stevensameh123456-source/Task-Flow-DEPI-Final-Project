@@ -1,0 +1,394 @@
+@model GanttVM
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Gantt Chart";
+    var ganttTasks = Model.Rows.Select(row => {
+        var t = row.Task;
+        var startDate = (t.StartDate ?? t.CreatedAt).Date;
+        var endDate = (t.DueDate ?? startDate.AddDays(1)).Date;
+        if (endDate <= startDate) endDate = startDate.AddDays(1);
+        var progress = t.Status == WorkStatus.Done ? 100 : t.Status == WorkStatus.Review ? 85 : t.Status == WorkStatus.InProgress ? 50 : 0;
+        return new {
+            id = t.Id.ToString(), name = t.Title,
+            start = startDate.ToString("yyyy-MM-dd"), end = endDate.ToString("yyyy-MM-dd"),
+            progress, dependencies = "",
+            teamId = t.TeamId?.ToString() ?? "",
+            assigneeId = t.AssigneeId ?? "",
+            assigneeName = row.AssigneeName,
+            priority = t.Priority.ToString(), status = t.Status.ToString(),
+            milestone = t.IsMilestone,
+            custom_class = t.IsMilestone ? "gantt-milestone" : t.Status == WorkStatus.Done ? "gantt-done" : t.Status == WorkStatus.Review ? "gantt-review" : t.Status == WorkStatus.InProgress ? "gantt-progress" : "gantt-todo"
+        };
+    }).ToList();
+    var teams = Model.Rows.Select(x => x.Task.TeamId).Where(x => x.HasValue).Select(x => x!.Value).Distinct().OrderBy(x => x).ToList();
+    var employees = Model.Rows
+        .Where(x => !string.IsNullOrWhiteSpace(x.Task.AssigneeId))
+        .GroupBy(x => x.Task.AssigneeId!)
+        .Select(g => new { Id = g.Key, Name = g.Select(x => x.AssigneeName).FirstOrDefault() ?? "Unknown member" })
+        .OrderBy(x => x.Name)
+        .ToList();
+    var total = Model.Rows.Count;
+    var done = Model.Rows.Count(x => x.Task.Status == WorkStatus.Done);
+    var inProgress = Model.Rows.Count(x => x.Task.Status == WorkStatus.InProgress);
+    var overdue = Model.Rows.Count(x => x.Task.Status != WorkStatus.Done && x.Task.DueDate.HasValue && x.Task.DueDate.Value.Date < DateTime.Today);
+}
+@section Styles {
+<style>
+.gantt-page{display:grid;gap:1.15rem;max-width:100%;min-width:0}
+.gantt-hero{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;padding:.25rem 0}
+.gantt-hero h1{font-weight:850;letter-spacing:-.045em;color:var(--bs-emphasis-color,#20243a)}
+.gantt-sub{color:var(--tf-muted,#718096);margin:0;font-size:.95rem}
+.gantt-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.9rem}
+.gantt-stat{position:relative;overflow:hidden;background:var(--bs-body-bg,#fff);border:1px solid var(--bs-border-color,#e7eaf2);border-radius:18px;padding:1.05rem 1.15rem;box-shadow:0 8px 24px rgba(31,41,55,.045);transition:transform .18s ease,box-shadow .18s ease}
+.gantt-stat:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(31,41,55,.08)}
+.gantt-stat small{color:var(--tf-muted,#718096);font-weight:600;letter-spacing:.01em}
+.gantt-stat strong{display:block;font-size:1.8rem;line-height:1.2;font-weight:850;margin-top:.35rem;color:var(--bs-emphasis-color,#20243a)}
+.gantt-stat i{position:absolute;right:1.05rem;top:1.05rem;font-size:1.15rem;color:#7775ef;background:rgba(99,102,241,.1);width:38px;height:38px;border-radius:12px;display:grid;place-items:center}
+.gantt-panel{border:1px solid var(--bs-border-color,#e7eaf2);border-radius:20px;background:var(--bs-body-bg,#fff);padding:1.25rem;box-shadow:0 10px 30px rgba(30,41,59,.05);min-width:0}
+.gantt-toolbar-title{font-weight:800;font-size:1.03rem;color:var(--bs-emphasis-color,#20243a)}
+.gantt-note{font-size:.82rem;color:var(--tf-muted,#718096)}
+.gantt-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.8rem;background:var(--bs-tertiary-bg,#f7f8fc);border:1px solid var(--bs-border-color,#edf0f5);border-radius:15px}
+.gantt-controls .btn{border-radius:10px;font-weight:650;padding:.42rem .72rem}
+.gantt-controls .btn.active{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border-color:transparent;box-shadow:0 4px 10px rgba(99,102,241,.2)}
+.gantt-controls .view-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(--tf-muted,#718096);font-weight:800;margin:0 .25rem}
+.gantt-filters{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:.85rem;padding:.9rem;background:var(--bs-body-bg,#fff);border:1px solid var(--bs-border-color,#edf0f5);border-radius:15px}
+.gantt-filters .form-select{width:auto;min-width:165px;max-width:100%;border-radius:10px;padding-top:.55rem;padding-bottom:.55rem;font-size:.86rem}
+.gantt-shell{overflow:auto;min-height:180px;padding:.65rem .25rem .35rem;scrollbar-width:thin;scrollbar-color:#c7c9e8 transparent}
+.gantt-shell svg{min-width:100%;display:block}
+.gantt-shell .bar-label{fill:#fff!important;font-weight:700;font-size:12px}
+.gantt-shell .bar-progress{fill:rgba(255,255,255,.3)}
+.gantt-shell .bar{rx:7;ry:7;filter:drop-shadow(0 2px 3px rgba(31,41,55,.12))}
+.gantt-shell .gantt-todo .bar{fill:#94a3b8}
+.gantt-shell .gantt-progress .bar{fill:#6366f1}
+.gantt-shell .gantt-review .bar{fill:#f59e0b}
+.gantt-shell .gantt-done .bar{fill:#10b981}
+.gantt-shell .gantt-milestone .bar{fill:#db7c2b;stroke:#a94e0a;stroke-width:2}
+.gantt-shell .today-highlight{fill:rgba(99,102,241,.08)}
+.gantt-shell .grid-header{fill:var(--bs-tertiary-bg,#f7f8fc)}
+.gantt-shell .upper-text,.gantt-shell .lower-text{fill:var(--bs-secondary-color,#64748b);font-weight:650}
+.gantt-shell .popup-wrapper{border:1px solid var(--bs-border-color,#e7eaf2);border-radius:13px;box-shadow:0 14px 35px rgba(15,23,42,.16);padding:.85rem}
+.gantt-legend{display:flex;gap:1.1rem;flex-wrap:wrap;color:var(--tf-muted,#718096);font-size:.82rem;margin-top:.85rem;padding-top:.85rem;border-top:1px solid var(--bs-border-color,#edf0f5)}
+.gantt-legend span{display:flex;align-items:center;gap:.4rem;font-weight:600}
+.gantt-dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.gantt-empty{padding:3rem 1rem;text-align:center;color:var(--tf-muted,#718096)}
+.gantt-empty i{font-size:2rem;color:#7775ef;margin-bottom:.8rem}
+.gantt-task-meta{display:flex;gap:.6rem 1.2rem;flex-wrap:wrap;margin-top:.8rem}
+.gantt-dep-select{min-width:230px}
+.gantt-dependency-panel{background:linear-gradient(135deg,rgba(99,102,241,.045),rgba(139,92,246,.025));border-color:rgba(99,102,241,.16)}
+.gantt-filters .btn{border-radius:10px;font-weight:650}
+@@media(max-width:800px){.gantt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gantt-filters .form-select{flex:1;min-width:145px}.gantt-panel{padding:1rem}}
+@@media(max-width:480px){.gantt-stats{gap:.55rem}.gantt-stat{padding:.8rem}.gantt-stat strong{font-size:1.45rem}.gantt-stat i{width:32px;height:32px;right:.7rem;top:.7rem}.gantt-controls{gap:.35rem}.gantt-controls .btn{padding:.38rem .55rem}}
+
+
+/* ===== TaskFlow Gantt: polished light/dark theme ===== */
+.gantt-page {
+    --gantt-surface: var(--bs-body-bg, #fff);
+    --gantt-surface-soft: var(--bs-tertiary-bg, #f6f7fc);
+    --gantt-border: var(--bs-border-color, #e6e8f0);
+    --gantt-ink: var(--bs-body-color, #20243a);
+    --gantt-muted: var(--bs-secondary-color, #718096);
+    --gantt-grid-line: #e8eaf2;
+    --gantt-header-bg: #f3f4fa;
+    --gantt-today: rgba(99, 102, 241, .10);
+}
+
+[data-bs-theme="dark"] .gantt-page {
+    --gantt-surface: #181a30;
+    --gantt-surface-soft: #20223b;
+    --gantt-border: #343752;
+    --gantt-ink: #edf0ff;
+    --gantt-muted: #a6aec9;
+    --gantt-grid-line: #343752;
+    --gantt-header-bg: #222541;
+    --gantt-today: rgba(129, 140, 248, .14);
+}
+
+.gantt-page,
+.gantt-page .gantt-panel,
+.gantt-page .gantt-stat,
+.gantt-page .gantt-controls,
+.gantt-page .gantt-filters,
+.gantt-page .gantt-shell {
+    color: var(--gantt-ink);
+}
+
+.gantt-page .gantt-panel,
+.gantt-page .gantt-stat {
+    background: var(--gantt-surface);
+    border-color: var(--gantt-border);
+}
+
+.gantt-page .gantt-controls,
+.gantt-page .gantt-filters {
+    background: var(--gantt-surface-soft);
+    border-color: var(--gantt-border);
+}
+
+.gantt-page .gantt-shell {
+    background: var(--gantt-surface-soft);
+    border: 1px solid var(--gantt-border);
+    border-radius: 15px;
+    padding: .8rem;
+    scrollbar-color: #7775ef transparent;
+}
+
+.gantt-page .gantt-shell .grid-background,
+.gantt-page .gantt-shell .grid-row {
+    fill: var(--gantt-surface);
+}
+
+.gantt-page .gantt-shell .grid-header {
+    fill: var(--gantt-header-bg);
+}
+
+.gantt-page .gantt-shell .row-line,
+.gantt-page .gantt-shell .tick {
+    stroke: var(--gantt-grid-line);
+}
+
+.gantt-page .gantt-shell .tick.thick {
+    stroke: var(--gantt-border);
+}
+
+.gantt-page .gantt-shell .upper-text,
+.gantt-page .gantt-shell .lower-text {
+    fill: var(--gantt-muted);
+}
+
+.gantt-page .gantt-shell .today-highlight {
+    fill: var(--gantt-today);
+}
+
+.gantt-page .gantt-shell .today-line {
+    stroke: #818cf8;
+    stroke-width: 2;
+}
+
+.gantt-page .gantt-shell .bar-wrapper .bar {
+    filter: drop-shadow(0 3px 5px rgba(15, 23, 42, .16));
+    stroke: rgba(255, 255, 255, .16);
+    stroke-width: 1;
+}
+
+.gantt-page .gantt-shell .bar-wrapper:hover .bar {
+    filter: drop-shadow(0 5px 8px rgba(15, 23, 42, .24));
+}
+
+.gantt-page .gantt-shell .bar-progress {
+    fill: rgba(255, 255, 255, .30);
+}
+
+.gantt-page .gantt-shell .bar-label {
+    fill: #fff !important;
+    font-weight: 700;
+    paint-order: stroke;
+    stroke: rgba(15, 23, 42, .12);
+    stroke-width: .6px;
+}
+
+.gantt-page .gantt-shell .arrow {
+    stroke: #8b8fb0;
+    stroke-width: 1.5;
+}
+
+.gantt-page .gantt-shell .handle {
+    fill: rgba(255, 255, 255, .72);
+}
+
+.gantt-page .gantt-shell .popup-wrapper {
+    background: var(--gantt-surface) !important;
+    color: var(--gantt-ink) !important;
+    border: 1px solid var(--gantt-border) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, .24) !important;
+}
+
+.gantt-page .gantt-shell .popup-wrapper * {
+    color: var(--gantt-ink);
+}
+
+.gantt-page .gantt-shell .popup-wrapper .title {
+    color: var(--gantt-ink) !important;
+    font-weight: 800;
+}
+
+.gantt-page .gantt-note,
+.gantt-page .gantt-sub,
+.gantt-page .gantt-legend {
+    color: var(--gantt-muted);
+}
+
+.gantt-page .gantt-legend {
+    border-color: var(--gantt-border);
+}
+
+.gantt-page .gantt-filters .form-select,
+.gantt-page .gantt-dependency-panel .form-select {
+    background-color: var(--gantt-surface);
+    color: var(--gantt-ink);
+    border-color: var(--gantt-border);
+}
+
+.gantt-page .gantt-filters .form-select:focus,
+.gantt-page .gantt-dependency-panel .form-select:focus {
+    border-color: #818cf8;
+    box-shadow: 0 0 0 .2rem rgba(99, 102, 241, .16);
+}
+
+[data-bs-theme="dark"] .gantt-page .gantt-controls .btn-outline-secondary,
+[data-bs-theme="dark"] .gantt-page .gantt-controls .btn-outline-primary {
+    color: #dce1fa;
+    border-color: #505574;
+}
+
+[data-bs-theme="dark"] .gantt-page .gantt-controls .btn-outline-secondary:hover,
+[data-bs-theme="dark"] .gantt-page .gantt-controls .btn-outline-primary:hover {
+    color: #fff;
+    background: #303451;
+    border-color: #7775ef;
+}
+
+[data-bs-theme="dark"] .gantt-page .gantt-controls .btn.active {
+    color: #fff;
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    border-color: transparent;
+}
+
+[data-bs-theme="dark"] .gantt-page .gantt-stat strong,
+[data-bs-theme="dark"] .gantt-page .gantt-toolbar-title,
+[data-bs-theme="dark"] .gantt-page .gantt-hero h1 {
+    color: #f1f3ff;
+}
+
+[data-bs-theme="dark"] .gantt-page .gantt-dependency-panel {
+    background: linear-gradient(135deg, #20223b, #1b1d34);
+    border-color: #3b3e61;
+}
+
+.gantt-page .gantt-panel,
+.gantt-page .gantt-stat,
+.gantt-page .gantt-shell,
+.gantt-page .gantt-controls,
+.gantt-page .gantt-filters {
+    transition: background-color .2s ease, border-color .2s ease, color .2s ease;
+}
+
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/frappe-gantt@0.6.1/dist/frappe-gantt.css" />
+}
+<div class="gantt-page">
+    <div class="gantt-hero">
+        <div><h1 class="pg-title mb-1"><i class="fa-solid fa-chart-gantt me-2" style="color:#7775ef"></i>Gantt Chart</h1><p class="gantt-sub"><span class="key-badge">@Model.Project.Key</span> @Model.Project.Name <span class="mx-1">·</span> Project timeline & scheduling</p></div>
+        <a asp-controller="Board" asp-action="Kanban" asp-route-id="@Model.Project.Id" class="btn btn-outline-primary"><i class="fa-solid fa-arrow-left me-1"></i> Back to Board</a>
+    </div>
+    <div class="gantt-stats">
+        <div class="gantt-stat"><i class="fa-solid fa-list-check"></i><small>Total tasks</small><strong>@total</strong></div>
+        <div class="gantt-stat"><i class="fa-solid fa-circle-check" style="color:#10b981"></i><small>Completed</small><strong>@done</strong></div>
+        <div class="gantt-stat"><i class="fa-solid fa-spinner" style="color:#6366f1"></i><small>In progress</small><strong>@inProgress</strong></div>
+        <div class="gantt-stat"><i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b"></i><small>Overdue</small><strong>@overdue</strong></div>
+    </div>
+    <section class="gantt-panel">
+        @Html.AntiForgeryToken()
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div class="gantt-toolbar-title"><i class="fa-regular fa-calendar me-2"></i>Project schedule</div>
+            <div class="gantt-note">Drag a task bar to reschedule. Changes are saved automatically.</div>
+        </div>
+        <div class="gantt-controls">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="prevRange" title="Previous period"><i class="fa-solid fa-chevron-left"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="todayBtn">Today</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="nextRange" title="Next period"><i class="fa-solid fa-chevron-right"></i></button>
+            <div class="vr mx-1"></div>
+            <span class="view-label">View</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-view="Day">Day</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary active" data-view="Week">Week</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-view="Month">Month</button>
+
+        </div>
+        <div class="gantt-filters">
+            <select id="teamFilter" class="form-select form-select-sm"><option value="">All teams</option>@foreach (var team in teams){<option value="@team">Team #@team</option>}</select>
+            <select id="employeeFilter" class="form-select form-select-sm"><option value="">All members</option>@foreach (var employee in employees){<option value="@employee.Id">@employee.Name</option>}</select>
+            <select id="priorityFilter" class="form-select form-select-sm"><option value="">All priorities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select>
+            <select id="milestoneFilter" class="form-select form-select-sm"><option value="">All task types</option><option value="true">Milestones only</option><option value="false">Regular tasks</option></select>
+            <button type="button" class="btn btn-sm btn-light border" id="clearFilters"><i class="fa-solid fa-filter-circle-xmark me-1"></i>Clear filters</button>
+        </div>
+        <div id="ganttEmpty" class="gantt-empty @(Model.Rows.Any() ? "d-none" : "")"><i class="fa-solid fa-calendar-xmark d-block"></i><strong>No tasks match this view</strong><p class="mb-0">Try clearing the filters or add tasks to this project.</p></div>
+        <div class="gantt-shell" id="ganttShell"><svg id="gantt"></svg></div>
+        <div class="gantt-legend">
+            <span><i class="gantt-dot" style="background:#94a3b8"></i>To Do</span><span><i class="gantt-dot" style="background:#6366f1"></i>In Progress</span><span><i class="gantt-dot" style="background:#f59e0b"></i>Review</span><span><i class="gantt-dot" style="background:#10b981"></i>Done</span><span><i class="gantt-dot" style="background:#db7c2b"></i>Milestone</span>
+        </div>
+        <div class="gantt-task-meta"><span class="gantt-note"><i class="fa-solid fa-link me-1"></i>Dependencies are saved in this browser for this project.</span><span class="gantt-note"><i class="fa-solid fa-chart-simple me-1"></i>Progress is estimated from the task workflow status.</span></div>
+        <div id="ganttError" class="alert alert-danger d-none mt-3" role="alert"></div>
+    </section>
+    <section class="gantt-panel gantt-dependency-panel">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3"><div class="gantt-toolbar-title"><i class="fa-solid fa-diagram-project me-2" style="color:#7775ef"></i>Task dependencies</div><span class="gantt-note">Choose a predecessor task; the relationship is shown on the timeline.</span></div>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-5"><label class="form-label small fw-semibold" for="dependencyTask">Task</label><select id="dependencyTask" class="form-select form-select-sm"><option value="">Select task</option></select></div>
+            <div class="col-md-5"><label class="form-label small fw-semibold" for="dependencyParent">Depends on</label><select id="dependencyParent" class="form-select form-select-sm"><option value="">No dependency</option></select></div>
+            <div class="col-md-2"><button type="button" class="btn btn-primary btn-sm w-100" id="saveDependency">Save link</button></div>
+        </div>
+        <div id="dependencyFeedback" class="gantt-note mt-2" aria-live="polite"></div>
+    </section>
+</div>
+@section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/frappe-gantt@0.6.1/dist/frappe-gantt.min.js"
+        onerror="(function(){var s=document.createElement('script');s.src='https://unpkg.com/frappe-gantt@0.6.1/dist/frappe-gantt.min.js';document.head.appendChild(s);})();"></script>
+<script>
+(function(){
+ const allTasks=@Html.Raw(JsonSerializer.Serialize(ganttTasks));
+ const projectId=@Model.Project.Id;
+ const token=document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+ const shell=document.getElementById('ganttShell'), svg=document.getElementById('gantt'), errorBox=document.getElementById('ganttError');
+ const empty=document.getElementById('ganttEmpty');
+ let gantt=null, view='Week', rangeShift=0;
+ const depKey='taskflow-gantt-deps-'+projectId;
+ const readDeps=()=>{try{return JSON.parse(localStorage.getItem(depKey)||'{}')}catch{return {}}};
+ const deps=readDeps();
+ const progressFor=t=>t.progress;
+ function filtered(){
+   const team=document.getElementById('teamFilter').value, employee=document.getElementById('employeeFilter').value, priority=document.getElementById('priorityFilter').value, milestone=document.getElementById('milestoneFilter').value;
+   return allTasks.filter(t=>(!team||t.teamId===team)&&(!employee||t.assigneeId===employee)&&(!priority||t.priority===priority)&&(milestone===''||(String(t.milestone)===milestone)));
+ }
+ function chartTasks(){return filtered().map(t=>({...t,dependencies:deps[t.id]||''}));}
+ function draw(){
+   const items=chartTasks(); svg.innerHTML='';
+   empty.classList.toggle('d-none',items.length>0); shell.classList.toggle('d-none',items.length===0);
+   if(!items.length)return;
+   try{
+     if(typeof window.Gantt !== 'function'){ throw new Error('Frappe Gantt did not load. Check the browser Network tab or internet/CDN access.'); }
+     const dates=items.flatMap(t=>[new Date(t.start+'T00:00:00'),new Date(t.end+'T00:00:00')]);
+     const minDate=new Date(Math.min(...dates)), maxDate=new Date(Math.max(...dates));
+     const spanDays=Math.max(1,Math.ceil((maxDate-minDate)/86400000)+1);
+     const unitDays=view==='Day'?1:view==='Week'?7:30;
+     const visibleUnits=Math.max(1,Math.ceil(spanDays/unitDays));
+     const fittedColumnWidth=Math.max(18,Math.min(42,Math.floor((shell.clientWidth-90)/visibleUnits)));
+     gantt=new window.Gantt('#gantt',items,{view_mode:view,date_format:'YYYY-MM-DD',language:'en',readonly:false,bar_height:27,bar_corner_radius:8,padding:20,column_width:fittedColumnWidth,custom_popup_html:function(task){
+       const member=escapeHtml(task.assigneeName||'Unassigned');
+       return `<div class="p-2"><div class="fw-bold mb-2">${escapeHtml(task.name)}</div><div class="small text-muted mb-1"><i class="fa-regular fa-user me-1"></i>${member}</div><div class="small text-muted mb-1">${escapeHtml(task.start)} – ${escapeHtml(task.end)}</div><div class="small fw-semibold">Progress: ${Number(task.progress)||0}%</div></div>`;
+     },on_date_change:async function(task,start,end){
+       const fmt=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+       const body=new URLSearchParams({taskId:task.id,start:fmt(start),end:fmt(end)});
+       try{const response=await fetch('@Url.Action("Reschedule","Gantt")',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','RequestVerificationToken':token},body});if(!response.ok)throw new Error('Could not save the new dates. Check your permission and try again.');errorBox.classList.add('d-none');const item=allTasks.find(x=>x.id===String(task.id));if(item){item.start=fmt(start);item.end=fmt(end);} }
+       catch(e){errorBox.textContent=e.message;errorBox.classList.remove('d-none');setTimeout(()=>location.reload(),1200);}
+     }});
+     if(rangeShift!==0){shell.scrollLeft=Math.max(0,shell.scrollLeft+rangeShift*shell.clientWidth*.72);}
+   }catch(e){errorBox.textContent='The timeline could not be rendered: '+(e && e.message ? e.message : 'Gantt library unavailable. Check internet/CDN access.');errorBox.classList.remove('d-none');console.error('TaskFlow Gantt render error:',e);}
+ }
+ function populateDependencySelects(){const a=document.getElementById('dependencyTask'),b=document.getElementById('dependencyParent');const options=allTasks.map(t=>`<option value="${t.id}">${escapeHtml(t.name)} · ${escapeHtml(t.assigneeName||'Unassigned')}</option>`).join('');a.innerHTML='<option value="">Select task</option>'+options;b.innerHTML='<option value="">No dependency</option>'+options;}
+ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+ document.querySelectorAll('[data-view]').forEach(btn=>btn.addEventListener('click',()=>{view=btn.dataset.view;document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x===btn));rangeShift=0;draw();}));
+ ['teamFilter','employeeFilter','priorityFilter','milestoneFilter'].forEach(id=>document.getElementById(id).addEventListener('change',()=>{rangeShift=0;draw();}));
+ document.getElementById('clearFilters').addEventListener('click',()=>{['teamFilter','employeeFilter','priorityFilter','milestoneFilter'].forEach(id=>document.getElementById(id).value='');draw();});
+ document.getElementById('prevRange').addEventListener('click',()=>{rangeShift=-1;draw();});
+ document.getElementById('nextRange').addEventListener('click',()=>{rangeShift=1;draw();});
+ document.getElementById('todayBtn').addEventListener('click',()=>{rangeShift=0;draw();const today=shell.querySelector('.today-highlight');if(today)today.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});else shell.scrollTo({left:0,behavior:'smooth'});});
+ window.addEventListener('resize',()=>{if(window.__taskflowGanttResizeTimer)clearTimeout(window.__taskflowGanttResizeTimer);window.__taskflowGanttResizeTimer=setTimeout(()=>draw(),180);});
+ document.getElementById('saveDependency').addEventListener('click',()=>{
+   const taskId=document.getElementById('dependencyTask').value, parentId=document.getElementById('dependencyParent').value, feedback=document.getElementById('dependencyFeedback');
+   if(!taskId){feedback.textContent='Choose a task first.';return;} if(taskId===parentId){feedback.textContent='A task cannot depend on itself.';return;}
+   if(parentId){let cursor=parentId,seen=new Set([taskId]);while(cursor){if(seen.has(cursor)){feedback.textContent='This link would create a dependency cycle.';return;}seen.add(cursor);cursor=deps[cursor]||'';}}
+   if(parentId)deps[taskId]=parentId;else delete deps[taskId];localStorage.setItem(depKey,JSON.stringify(deps));feedback.textContent='Dependency saved for this browser.';draw();
+ });
+ populateDependencySelects();draw();
+})();
+</script>
+}

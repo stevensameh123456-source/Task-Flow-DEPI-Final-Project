@@ -1,0 +1,32 @@
+@model List<NotificationResponseDto>
+@{
+    ViewData["Title"] = "Notifications";
+}
+<div class="pg-head">
+    <div><h1 class="pg-title">Notifications</h1><p class="pg-sub">Assignments, deadlines and automatic changes that concern you.</p></div>
+    @if (Model.Any(n => !n.IsRead))
+    {
+        <form asp-action="MarkAllRead" method="post"><button class="btn btn-outline-primary"><i class="fa-solid fa-check-double me-2"></i>Mark all as read</button></form>
+    }
+</div>
+
+@if (!Model.Any())
+{
+    <div class="empty-state"><i class="fa-regular fa-bell-slash"></i><p>You have no notifications yet.</p></div>
+}
+else
+{
+    <div class="tf-card p-0">
+        @foreach (var n in Model)
+        {
+            <form asp-action="Open" method="post" class="note-row-form">
+                <input type="hidden" name="id" value="@n.Id" />
+                <button type="submit" class="note-row @(n.IsRead ? "" : "unread")">
+                    <i class="fa-solid fa-circle-dot @(n.IsRead ? "text-muted" : "text-primary")"></i>
+                    <span class="flex-grow-1">@n.Message</span>
+                    <small class="text-muted">@n.CreatedAt.ToString("MMM dd, yyyy HH:mm") UTC</small>
+                </button>
+            </form>
+        }
+    </div>
+}

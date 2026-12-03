@@ -1,0 +1,356 @@
+@model TaskDetailsVM
+@{
+    var t = Model.Task;
+    ViewData["Title"] = t.Title;
+    var today = DateTime.UtcNow.Date;
+    var overdue = t.Status != WorkStatus.Done && t.DueDate != null && t.DueDate.Value.Date < today;
+    var assignable = Model.Workspace.Members.Where(m => m.Role >= WorkspaceRole.Member).OrderBy(m => m.FullName).ToList();
+    var compatibleTeams = Model.Teams.Where(team => t.AssigneeId == null || team.Members.Any(member => member.UserId == t.AssigneeId && !member.IsLead)).ToList();
+    var responsibleTeamName = Model.Teams.FirstOrDefault(team => team.Id == t.TeamId)?.Name;
+    var returnUrl = Context.Request.Path + Context.Request.QueryString;
+    var timerOnThis = Model.Running != null && Model.Running.TaskItemId == t.Id;
+    var isAdmin = Model.MyRole >= WorkspaceRole.Admin;
+    var canEditTaskDetails = Model.CanEdit && t.Status != WorkStatus.Done && (t.Status != WorkStatus.Review || t.TeamId == null);
+    var (barClass, barText) = Model.Time.Status switch
+    {
+        TimeStatus.Over => ("bg-danger", "Over the estimate"),
+        TimeStatus.Warning => ("bg-warning", "Close to the estimate"),
+        TimeStatus.OnTrack => ("bg-success", "On track"),
+        _ => ("bg-secondary", "No estimate")
+    };
+}
+
+<div class="pg-head">
+    <div>
+        <div class="crumbs">
+            <a asp-controller="Workspaces" asp-action="Details" asp-route-id="@Model.Workspace.Id">@Model.Workspace.Name</a> <i class="fa-solid fa-chevron-right"></i>
+            <a asp-controller="Board" asp-action="Kanban" asp-route-id="@Model.Project.Id">@Model.Project.Name</a> <i class="fa-solid fa-chevron-right"></i>
+            <span>@Model.Project.Key-@t.Id</span>
+        </div>
+        <h1 class="pg-title">
+            @if (t.ParentTaskId != null) { <i class="fa-solid fa-sitemap me-2 text-muted" title="Subtask"></i> }
+            @t.Title
+        </h1>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <partial name="_StatusBadge" model="t.Status" />
+            @if (t.ReviewApproved) { <span class="chip chip-success"><i class="fa-solid fa-check-circle"></i> Team Leader approved</span> }
+            <span class="chip"><i class="fa-solid fa-table-columns"></i> @Model.ColumnName</span>
+            @if (!string.IsNullOrWhiteSpace(responsibleTeamName)) { <span class="chip"><i class="fa-solid fa-users"></i> @responsibleTeamName</span> }
+            @if (t.IsArchived) { <span class="chip">Archived</span> }
+            @if (overdue) { <span class="chip chip-danger"><i class="fa-solid fa-triangle-exclamation"></i> Overdue</span> }
+            @if (Model.Parent != null)
+            {
+                <span class="chip">Subtask of <a asp-action="Details" asp-route-id="@Model.Parent.Id">@Model.Parent.Title</a></span>
+            }
+        </div>
+    </div>
+    <div class="d-flex gap-2">
+        <a asp-controller="Board" asp-action="Kanban" asp-route-id="@Model.Project.Id" class="btn btn-outline-secondary"><i class="fa-solid fa-arrow-left me-2"></i>Back to board</a>
+        @if ((Model.CanEdit && t.Status != WorkStatus.Review) || t.IsArchived)
+        {
+            <form asp-action="Archive" asp-route-id="@t.Id" method="post" data-confirm="@(t.IsArchived ? "Restore this task?" : "Archive this task? It disappears from the board.")">
+                <input type="hidden" name="archived" value="@((!t.IsArchived).ToString().ToLower())" />
+                <button class="btn btn-outline-warning"><i class="fa-solid fa-box-archive me-2"></i>@(t.IsArchived ? "Restore" : "Archive")</button>
+            </form>
+        }
+    </div>
+</div>
+
+@if (t.Status == WorkStatus.Review && Model.CanReview)
+{
+    <div class="tf-card mb-3 border-primary">
+        <h6><i class="fa-solid fa-clipboard-check text-primary me-2"></i>Team Leader review required</h6>
+        <p class="text-muted small">Approve this task to allow it to move to Done, or request changes to return it to In Progress.</p>
+        <form asp-controller="TaskApprovals" asp-action="DecideReview" method="post" class="d-flex flex-wrap gap-2 align-items-end">
+            <input type="hidden" name="id" value="@t.Id" />
+            <div class="flex-grow-1"><label class="form-label small">Feedback (optional)</label><input name="feedback" class="form-control" placeholder="Add review notes..." /></div>
+            <button name="accept" value="true" class="btn btn-success"><i class="fa-solid fa-check me-1"></i>Approve and move to Done</button>
+            <button name="accept" value="false" class="btn btn-outline-danger"><i class="fa-solid fa-rotate-left me-1"></i>Request changes</button>
+        </form>
+    </div>
+}
+
+<div class="row g-3">
+    <!-- ======================= left column ======================= -->
+    <div class="col-lg-8">
+
+        <div class="tf-card mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="mb-0">Description</h6>
+                @if (canEditTaskDetails) { <button class="btn btn-sm btn-outline-secondary" type="button" data-toggle="#editTask"><i class="fa-solid fa-pen me-1"></i>Edit</button> }
+            </div>
+            <p class="mb-0 pre-wrap">@(string.IsNullOrWhiteSpace(t.Description) ? "No description." : t.Description)</p>
+
+            @if (canEditTaskDetails)
+            {
+                <form asp-action="Update" asp-route-id="@t.Id" method="post" id="editTask" class="d-none mt-3 pt-3 border-top">
+                    <div class="mb-3"><label class="form-label">Title</label><input name="Title" class="form-control" value="@t.Title" maxlength="150" required readonly="@(t.Status == WorkStatus.Review ? "readonly" : null)" /></div>
+                    <div class="mb-3"><label class="form-label">Description</label><textarea name="Description" class="form-control" rows="4" maxlength="2000" readonly="@(t.Status == WorkStatus.Review ? "readonly" : null)">@t.Description</textarea></div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label">Responsible team</label>
+                            <select name="TeamId" class="form-select" disabled="@(t.Status == WorkStatus.Review && t.TeamId != null ? "disabled" : null)">
+                                <option value="">Keep current team</option>
+                                @foreach (var team in compatibleTeams) { <option value="@team.Id" selected="@(t.TeamId == team.Id ? "selected" : null)">@team.Name</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6"><label class="form-label">Estimate (minutes)</label><input type="number" name="EstimatedMinutes" class="form-control" min="1" max="100000" value="@t.EstimatedMinutes" readonly="@(t.Status == WorkStatus.Review ? "readonly" : null)" /></div>
+                        <div class="col-md-6"><label class="form-label">Priority</label><select name="Priority" class="form-select" disabled="@(t.Status == WorkStatus.Review ? "disabled" : null)"><option value="0" selected="@(t.Priority == TaskPriority.Low)">Low</option><option value="1" selected="@(t.Priority == TaskPriority.Medium)">Medium</option><option value="2" selected="@(t.Priority == TaskPriority.High)">High</option><option value="3" selected="@(t.Priority == TaskPriority.Critical)">Critical</option></select></div>
+                        <div class="col-md-6"><label class="form-label">Swimlane</label><input name="Swimlane" class="form-control" maxlength="80" value="@t.Swimlane" readonly="@(t.Status == WorkStatus.Review ? "readonly" : null)" /></div>
+                        <div class="col-md-6">
+                            <label class="form-label">Column</label>
+                            <select name="ColumnId" class="form-select" disabled="@(t.Status == WorkStatus.Review ? "disabled" : null)">
+                                @foreach (var c in Model.Columns) { <option value="@c.Id" selected="@(c.Id == t.ColumnId)">@c.Name</option> }
+                            </select>
+                        </div>
+                    </div>
+                    <button class="btn btn-primary">Save</button>
+                    <button class="btn btn-outline-secondary" type="button" data-toggle="#editTask">Cancel</button>
+                </form>
+            }
+        </div>
+
+        @if (t.ParentTaskId == null)
+        {
+            <div class="tf-card mb-3">
+                <h6 class="mb-3">Subtasks <span class="count">@Model.Subtasks.Count</span></h6>
+                @if (Model.Subtasks.Any())
+                {
+                    var done = Model.Subtasks.Count(s => s.Status == WorkStatus.Done);
+                    <div class="progress progress-thin mb-3"><div class="progress-bar bg-success" style="width:@((int)Math.Round(done * 100.0 / Model.Subtasks.Count))%"></div></div>
+                    <ul class="list-clean mb-3">
+                        @foreach (var s in Model.Subtasks)
+                        {
+                            <li class="d-flex align-items-center gap-2">
+                                <i class="fa-regular @(s.Status == WorkStatus.Done ? "fa-square-check text-success" : "fa-square")"></i>
+                                <a asp-action="Details" asp-route-id="@s.Id" class="flex-grow-1 @(s.Status == WorkStatus.Done ? "text-decoration-line-through text-muted" : "")">@s.Title</a>
+                                <small class="text-muted">@Model.NameOf(s.AssigneeId)</small>
+                                <partial name="_StatusBadge" model="s.Status" />
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (Model.CanEdit && t.Status != WorkStatus.Done && t.Status != WorkStatus.Review)
+                {
+                    <form asp-action="AddSubtask" asp-route-id="@t.Id" method="post" class="row g-2">
+                        <div class="col-md-5"><input name="Title" class="form-control" placeholder="New subtask..." maxlength="150" required /></div>
+                        <div class="col-md-4">
+                            <select name="AssigneeId" class="form-select"><option value="">Unassigned</option>@foreach (var m in assignable) { <option value="@m.UserId">@m.FullName</option> }</select>
+                        </div>
+                        <div class="col-md-3"><button class="btn btn-outline-primary w-100"><i class="fa-solid fa-plus me-1"></i>Add</button></div>
+                    </form>
+                }
+            </div>
+        }
+
+        <div class="tf-card mb-3" id="comments">
+            <h6 class="mb-3">Comments <span class="count">@Model.Comments.Count</span></h6>
+            @foreach (var c in Model.Comments)
+            {
+                var mine = c.AuthorId == Model.MyId;
+                <div class="comment @(c.ParentCommentId != null ? "ms-4 border-start ps-3" : "")">
+                    <span class="avatar-sm">@UserExtensions.Initials(c.AuthorName)</span>
+                    <div class="flex-grow-1">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <b>@c.AuthorName</b>
+                            <small class="text-muted">@c.CreatedAt.ToString("MMM dd, HH:mm") UTC@(c.EditedAt != null ? " · edited" : "")</small>
+                            <span class="ms-auto d-flex gap-1">
+                                @if (mine && Model.CanEdit) { <button class="btn btn-sm btn-link p-0" type="button" data-toggle="#editComment@(c.Id)">Edit</button> }
+                                @if (Model.CanEdit && (mine || isAdmin))
+                                {
+                                    <form asp-controller="Comments" asp-action="Delete" method="post" class="m-0" data-confirm="Delete this comment?">
+                                        <input type="hidden" name="taskId" value="@t.Id" /><input type="hidden" name="commentId" value="@c.Id" />
+                                        <button class="btn btn-sm btn-link text-danger p-0">Delete</button>
+                                    </form>
+                                }
+                            </span>
+                        </div>
+                        <div class="pre-wrap">@c.Text</div>
+                        @if (Model.CanEdit && c.ParentCommentId == null)
+                        {
+                            <details class="mt-2"><summary class="small text-primary" style="cursor:pointer">Reply</summary>
+                                <form asp-controller="Comments" asp-action="Add" method="post" class="mt-2">
+                                    <input type="hidden" name="taskId" value="@t.Id" /><input type="hidden" name="ParentCommentId" value="@c.Id" />
+                                    <textarea name="Text" class="form-control mb-2" rows="2" maxlength="2000" placeholder="Write a reply..." required></textarea>
+                                    <button class="btn btn-sm btn-outline-primary">Send reply</button>
+                                </form>
+                            </details>
+                        }
+                        @if (mine && Model.CanEdit)
+                        {
+                            <form asp-controller="Comments" asp-action="Edit" method="post" id="editComment@(c.Id)" class="d-none mt-2">
+                                <input type="hidden" name="taskId" value="@t.Id" /><input type="hidden" name="commentId" value="@c.Id" />
+                                <textarea name="Text" class="form-control mb-2" rows="2" maxlength="2000">@c.Text</textarea>
+                                <button class="btn btn-sm btn-primary">Save</button>
+                            </form>
+                        }
+                    </div>
+                </div>
+            }
+            @if (!Model.Comments.Any()) { <p class="text-muted small">No comments yet.</p> }
+            @if (Model.CanEdit)
+            {
+                <form asp-controller="Comments" asp-action="Add" method="post" class="mt-3">
+                    <input type="hidden" name="taskId" value="@t.Id" />
+                    <textarea name="Text" class="form-control mb-2" rows="2" maxlength="2000" placeholder="Write a comment..." required></textarea>
+                    <button class="btn btn-primary btn-sm"><i class="fa-regular fa-paper-plane me-1"></i>Comment</button>
+                </form>
+            }
+        </div>
+
+        <div class="tf-card" id="files">
+            <h6 class="mb-3">Attachments <span class="count">@Model.Attachments.Count</span></h6>
+            @foreach (var a in Model.Attachments)
+            {
+                <div class="file-row">
+                    <i class="fa-solid @(a.ContentType.StartsWith("image/") ? "fa-file-image" : a.ContentType.Contains("pdf") ? "fa-file-pdf" : "fa-file-lines")"></i>
+                    <div class="flex-grow-1 text-truncate">
+                        <a asp-controller="Attachments" asp-action="Download" asp-route-id="@a.Id">@a.FileName</a>
+                        <small class="d-block text-muted">@(a.SizeBytes < 1024 * 1024 ? $"{Math.Max(1, a.SizeBytes / 1024)} KB" : $"{a.SizeBytes / 1024.0 / 1024.0:0.0} MB") · @Model.NameOf(a.UploadedById) · @a.UploadedAt.ToString("MMM dd")</small>
+                    </div>
+                    @if (Model.CanEdit && (a.UploadedById == Model.MyId || isAdmin))
+                    {
+                        <form asp-controller="Attachments" asp-action="Delete" method="post" class="m-0" data-confirm="Delete this file?">
+                            <input type="hidden" name="id" value="@a.Id" /><input type="hidden" name="taskId" value="@t.Id" />
+                            <button class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash"></i></button>
+                        </form>
+                    }
+                </div>
+            }
+            @if (!Model.Attachments.Any()) { <p class="text-muted small">No files attached.</p> }
+            @if (Model.CanEdit)
+            {
+                <form asp-controller="Attachments" asp-action="Upload" method="post" enctype="multipart/form-data" class="d-flex gap-2 mt-3">
+                    <input type="hidden" name="taskId" value="@t.Id" />
+                    <input type="file" name="file" class="form-control" required />
+                    <button class="btn btn-primary text-nowrap"><i class="fa-solid fa-upload me-1"></i>Upload</button>
+                </form>
+                <div class="form-text">Max @(TaskFlow.Services.Features.Attachments.Policies.AttachmentPolicy.MaxSizeBytes / 1024 / 1024) MB. Allowed: @TaskFlow.Services.Features.Attachments.Policies.AttachmentPolicy.AllowedList</div>
+            }
+        </div>
+    </div>
+
+    <!-- ======================= right column ======================= -->
+    <div class="col-lg-4">
+
+        <div class="tf-card mb-3">
+            <h6 class="mb-3">Details</h6>
+
+            @if (Model.CanEdit && Model.AllowedNext.Any())
+            {
+                <div class="mb-3">
+                    <label class="form-label small text-muted">Move to</label>
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var next in Model.AllowedNext)
+                        {
+                            <form asp-action="ChangeStatus" asp-route-id="@t.Id" method="post" class="m-0">
+                                <input type="hidden" name="newStatus" value="@((int)next)" />
+                                <button class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-arrow-right me-1"></i>@next</button>
+                            </form>
+                        }
+                    </div>
+                </div>
+            }
+
+            <dl class="detail-list">
+                <dt>Assignee</dt>
+                <dd>
+                    @if (Model.CanEdit && (t.Status != WorkStatus.Review || t.TeamId == null) && t.Status != WorkStatus.Done)
+                    {
+                        <form asp-action="Assign" asp-route-id="@t.Id" method="post" class="d-flex gap-2 m-0">
+                            <select name="assigneeId" class="form-select form-select-sm">
+                                @if (t.AssigneeId == null) { <option value="">Choose a person...</option> }
+                                @foreach (var m in assignable) { <option value="@m.UserId" selected="@(m.UserId == t.AssigneeId)">@m.FullName</option> }
+                            </select>
+                            <button class="btn btn-sm btn-outline-secondary">Assign</button>
+                        </form>
+                    }
+                    else { <text>@Model.NameOf(t.AssigneeId)</text> }
+                </dd>
+
+                <dt>Deadline</dt>
+                <dd>
+                    @if (Model.CanEdit && t.Status != WorkStatus.Review && t.Status != WorkStatus.Done)
+                    {
+                        <form asp-action="Deadline" asp-route-id="@t.Id" method="post" class="d-flex gap-2 m-0">
+                            <input type="date" name="dueDate" class="form-control form-control-sm" value="@(t.DueDate?.ToString("yyyy-MM-dd"))" />
+                            <button class="btn btn-sm btn-outline-secondary">Save</button>
+                        </form>
+                    }
+                    else { <text>@(t.DueDate?.ToString("MMM dd, yyyy") ?? "No deadline")</text> }
+                </dd>
+
+                <dt>Created by</dt><dd>@Model.NameOf(t.CreatedById)</dd>
+                <dt>Created</dt><dd>@t.CreatedAt.ToString("MMM dd, yyyy HH:mm") UTC</dd>
+                @if (t.StartDate != null) { <dt>Started</dt><dd>@t.StartDate.Value.ToString("MMM dd, yyyy")</dd> }
+                @if (t.CompletedAt != null) { <dt>Completed</dt><dd>@t.CompletedAt.Value.ToString("MMM dd, yyyy")</dd> }
+            </dl>
+        </div>
+
+        <div class="tf-card">
+            <h6 class="mb-3">Time tracking</h6>
+
+            <div class="d-flex justify-content-between small mb-1">
+                <span>Logged <b>@UserExtensions.Minutes(Model.Time.ActualMinutes)</b></span>
+                <span>Estimate <b>@(Model.Time.EstimatedMinutes == null ? "-" : UserExtensions.Minutes(Model.Time.EstimatedMinutes.Value))</b></span>
+            </div>
+            <div class="progress progress-thin mb-1"><div class="progress-bar @barClass" style="width:@(Math.Min(100, (int)(Model.Time.PercentUsed ?? 0)))%"></div></div>
+            <div class="small text-muted mb-3">@barText@(Model.Time.PercentUsed != null ? $" · {Model.Time.PercentUsed:0}% used" : "")</div>
+
+            @if (Model.CanEdit && t.Status != WorkStatus.Done && t.Status != WorkStatus.Review)
+            {
+                if (timerOnThis)
+                {
+                    <form asp-controller="Time" asp-action="Stop" method="post" class="mb-3">
+                        <input type="hidden" name="returnUrl" value="@returnUrl" />
+                        <button class="btn btn-danger w-100"><i class="fa-solid fa-stop me-2"></i>Stop timer <span class="tf-timer-clock" data-start="@DateTime.SpecifyKind(Model.Running!.StartedAt, DateTimeKind.Utc).ToString("o")"></span></button>
+                    </form>
+                }
+                else
+                {
+                    <form asp-controller="Time" asp-action="Start" method="post" class="mb-3">
+                        <input type="hidden" name="taskId" value="@t.Id" /><input type="hidden" name="returnUrl" value="@returnUrl" />
+                        <button class="btn btn-success w-100"><i class="fa-solid fa-play me-2"></i>Start timer</button>
+                    </form>
+                }
+            }
+
+            @if (Model.CanEdit)
+            {
+                <details class="mb-3">
+                    <summary class="small fw-semibold">Add time manually</summary>
+                    <form asp-controller="Time" asp-action="AddManual" method="post" class="row g-2 mt-1">
+                        <input type="hidden" name="TaskId" value="@t.Id" /><input type="hidden" name="returnUrl" value="@returnUrl" />
+                        <div class="col-6"><input type="date" name="Date" class="form-control form-control-sm" value="@today.ToString("yyyy-MM-dd")" max="@today.ToString("yyyy-MM-dd")" required /></div>
+                        <div class="col-6"><input type="number" name="Minutes" class="form-control form-control-sm" min="1" max="1440" placeholder="Minutes" required /></div>
+                        <div class="col-12"><input name="Note" class="form-control form-control-sm" placeholder="Note (optional)" maxlength="500" /></div>
+                        <div class="col-12"><button class="btn btn-sm btn-outline-primary w-100">Add entry</button></div>
+                    </form>
+                </details>
+            }
+
+            @if (Model.Entries.Any())
+            {
+                <ul class="list-clean small">
+                    @foreach (var e in Model.Entries.OrderByDescending(e => e.StartedAt))
+                    {
+                        <li class="d-flex align-items-center gap-2">
+                            <div class="flex-grow-1">
+                                <b>@Model.NameOf(e.UserId)</b> · @(e.EndedAt == null ? "running" : UserExtensions.Minutes(e.Minutes))
+                                <small class="d-block text-muted">@e.StartedAt.ToString("MMM dd")@(e.IsManual ? " · manual" : "")@(string.IsNullOrWhiteSpace(e.Note) ? "" : " · " + e.Note)</small>
+                            </div>
+                            @if (Model.CanEdit && e.EndedAt != null && (e.UserId == Model.MyId || isAdmin))
+                            {
+                                <form asp-controller="Time" asp-action="Delete" method="post" class="m-0" data-confirm="Delete this time entry?">
+                                    <input type="hidden" name="entryId" value="@e.Id" /><input type="hidden" name="returnUrl" value="@returnUrl" />
+                                    <button class="btn btn-sm btn-link text-danger p-0" title="Delete"><i class="fa-solid fa-trash"></i></button>
+                                </form>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            else { <p class="text-muted small mb-0">No time logged yet.</p> }
+        </div>
+    </div>
+</div>

@@ -1,69 +1,71 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using TaskFlow.Web.Mock;
-using TaskFlow.Web.ViewModels.Teams;
-
 namespace TaskFlow.Web.Controllers;
 
-public class TeamsController : Controller
+public class TeamsController : AppController
 {
-    private readonly ITeamUiService _teams;
-    private readonly IWorkspaceUiService _workspaces;
+    private readonly ITeamService _teams;
+    private readonly IPermissionService _permissions;
+    private readonly UserOverviewService _overview;
 
-    public TeamsController(ITeamUiService teams, IWorkspaceUiService workspaces)
+    public TeamsController(ITeamService teams, IPermissionService permissions, UserOverviewService overview)
     {
         _teams = teams;
-        _workspaces = workspaces;
+        _permissions = permissions;
+        _overview = overview;
     }
 
-    [HttpGet]
-    public IActionResult Create(int workspaceId)
+    /// <summary>All the teams of all the workspaces of the user, grouped by workspace.</summary>
+    public async Task<IActionResult> Index()
     {
-        if (_workspaces.GetById(workspaceId) == null) return NotFound();
-        return View(new TeamFormVM { WorkspaceId = workspaceId });
+        var groups = new List<WorkspaceTeamsVM>();
+        foreach (var w in await _overview.WorkspacesAsync(UserId))
+        {
+            groups.Add(new WorkspaceTeamsVM
+            {
+                Workspace = w,
+                Teams = await _teams.GetByWorkspaceAsync(w.Id, UserId),
+                CanManage = await _permissions.HasAsync(w.Id, UserId, Permission.ManageTeams)
+            });
+        }
+        return View(groups);
     }
 
-    [HttpPost, ValidateAntiForgeryToken]
-    public IActionResult Create(TeamFormVM model)
+    [HttpPost]
+    public async Task<IActionResult> Create(int workspaceId, CreateTeamDto dto)
     {
-        if (!ModelState.IsValid) return View(model);
-        _teams.Create(model);
-        TempData["Success"] = "Team created";
-        return RedirectToAction("Details", "Workspaces", new { id = model.WorkspaceId });
+        var team = await _teams.CreateAsync(workspaceId, UserId, dto);
+        Success($"Team \"{team.Name}\" was created.");
+        return RedirectToAction(nameof(Index));
     }
 
-    public IActionResult Details(int id)
+    [HttpPost]
+    public async Task<IActionResult> AddMember(int teamId, string memberId, bool isLead)
     {
-        var team = _teams.GetById(id);
-        if (team == null) return NotFound();
-        return View(team);
+        await _teams.AddMemberAsync(teamId, UserId, new AddTeamMemberDto { UserId = memberId, IsLead = isLead });
+        Success("Member added to the team.");
+        return RedirectToAction(nameof(Index));
     }
 
-    [HttpPost, ValidateAntiForgeryToken]
-    public IActionResult InviteMember(InviteMemberVM model)
+    [HttpPost]
+    public async Task<IActionResult> RemoveMember(int teamId, string memberId)
     {
-        if (!ModelState.IsValid)
-            TempData["Error"] = "Please enter a valid email";
-        else if (_teams.AddMember(model.TeamId, model.Email, model.Role))
-            TempData["Success"] = "Member added";
-        else
-            TempData["Error"] = "This email is already in the team";
-
-        return RedirectToAction(nameof(Details), new { id = model.TeamId });
+        await _teams.RemoveMemberAsync(teamId, UserId, memberId);
+        Success("Member removed from the team.");
+        return RedirectToAction(nameof(Index));
     }
 
-    [HttpPost, ValidateAntiForgeryToken]
-    public IActionResult ChangeRole(int teamId, int memberId, MockRole role)
+    [HttpPost]
+    public async Task<IActionResult> SetLead(int teamId, string memberId, bool isLead)
     {
-        _teams.ChangeRole(teamId, memberId, role);
-        TempData["Success"] = "Role updated";
-        return RedirectToAction(nameof(Details), new { id = teamId });
+        await _teams.SetLeadAsync(teamId, UserId, memberId, isLead);
+        Success(isLead ? "The member is now a team lead." : "The member is no longer a team lead.");
+        return RedirectToAction(nameof(Index));
     }
 
-    [HttpPost, ValidateAntiForgeryToken]
-    public IActionResult RemoveMember(int teamId, int memberId)
+    [HttpPost]
+    public async Task<IActionResult> Delete(int teamId)
     {
-        _teams.RemoveMember(teamId, memberId);
-        TempData["Success"] = "Member removed";
-        return RedirectToAction(nameof(Details), new { id = teamId });
+        await _teams.DeleteAsync(teamId, UserId);
+        Success("Team deleted.");
+        return RedirectToAction(nameof(Index));
     }
 }

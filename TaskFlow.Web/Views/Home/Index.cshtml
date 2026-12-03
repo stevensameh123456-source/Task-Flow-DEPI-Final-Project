@@ -1,8 +1,157 @@
-﻿@{
-    ViewData["Title"] = "Home Page";
+@model DashboardVM
+@{
+    ViewData["Title"] = "Dashboard";
+    string Pct(int n) => Model.MyTotal == 0 ? "0" : ((int)Math.Round(n * 100.0 / Model.MyTotal)).ToString();
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<section class="dash-hero mb-4">
+    <h1>Welcome back, @Model.FirstName 👋</h1>
+    <p>
+        @if (Model.MyOpen > 0)
+        {
+            <text>You have <b>@Model.MyOpen open @(Model.MyOpen == 1 ? "task" : "tasks")</b>@(Model.MyOverdue > 0 ? $", {Model.MyOverdue} of them overdue" : "").</text>
+        }
+        else
+        {
+            <text>You have no open tasks. Organize your workspaces, manage your teams and track every task in one place.</text>
+        }
+    </p>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-light" data-bs-toggle="modal" data-bs-target="#dashboardWidgetsModal"><i class="fa-solid fa-sliders me-2"></i>Customize dashboard</button>
+        <a asp-controller="Board" asp-action="Kanban" class="btn btn-light"><i class="fa-solid fa-table-columns me-2"></i>Open Kanban Board</a>
+        <a asp-controller="Workspaces" asp-action="Create" class="btn btn-outline-light"><i class="fa-solid fa-plus me-2"></i>New Workspace</a>
+    </div>
+</section>
+
+<div class="row g-3 mb-4" data-dashboard-widget="stats">
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon purple"><i class="fa-solid fa-list-check"></i></div><div><strong>@Model.MyTotal</strong><span>My Tasks</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon green"><i class="fa-solid fa-circle-check"></i></div><div><strong>@Model.MyDone</strong><span>Completed</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon orange"><i class="fa-solid fa-folder-open"></i></div><div><strong>@Model.ProjectsCount</strong><span>Projects in @Model.WorkspacesCount @(Model.WorkspacesCount == 1 ? "workspace" : "workspaces")</span></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="dash-card dash-stat"><div class="dash-stat-icon red"><i class="fa-solid fa-triangle-exclamation"></i></div><div><strong>@Model.MyOverdue</strong><span>Overdue</span></div></div></div>
 </div>
+
+<div class="row g-3 mb-4" data-dashboard-widget="status-deadlines">
+    <div class="col-lg-6">
+        <div class="dash-card">
+            <h3>My tasks by status</h3>
+            @{
+                var bars = new[]
+                {
+                    (WorkStatus.ToDo, "To Do", "#8b8aa3"), (WorkStatus.InProgress, "In Progress", "#6c5ce7"),
+                    (WorkStatus.Review, "Review", "#f7931e"), (WorkStatus.Done, "Done", "#2fbd88")
+                };
+            }
+            @foreach (var (status, label, color) in bars)
+            {
+                var count = Model.MyByStatus.GetValueOrDefault(status);
+                <div class="dash-progress">
+                    <div class="top"><span>@label</span><span>@count @(count == 1 ? "task" : "tasks")</span></div>
+                    <div class="bar"><i style="width:@(Pct(count))%;background:@color"></i></div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="dash-card">
+            <h3>Upcoming deadlines</h3>
+            @if (!Model.Upcoming.Any())
+            {
+                <p class="text-muted small mb-0">No open tasks with a deadline. 🎉</p>
+            }
+            else
+            {
+                <ul class="dash-activity">
+                    @foreach (var row in Model.Upcoming)
+                    {
+                        var overdue = row.Task.DueDate!.Value.Date < DateTime.UtcNow.Date;
+                        <li>
+                            <i class="fa-regular fa-calendar @(overdue ? "text-danger" : "")"></i>
+                            <div>
+                                <a asp-controller="Tasks" asp-action="Details" asp-route-id="@row.Task.Id" class="fw-semibold text-decoration-none">@row.Task.Title</a>
+                                <small>@row.Project.Name · <span class="@(overdue ? "text-danger fw-semibold" : "")">@(overdue ? "Overdue since " : "Due ")@row.Task.DueDate.Value.ToString("MMM dd")</span></small>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-4" data-dashboard-widget="projects-notifications">
+    <div class="col-lg-7">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h3 class="h6 fw-bold mb-0">My projects</h3>
+            <a asp-controller="Projects" asp-action="Index" class="small text-decoration-none">See all</a>
+        </div>
+        @if (!Model.Projects.Any())
+        {
+            <div class="empty-state">
+                <i class="fa-solid fa-folder-plus"></i>
+                <p>You have no projects yet.</p>
+                <a asp-controller="Projects" asp-action="Create" class="btn btn-primary btn-sm">Create a project</a>
+            </div>
+        }
+        else
+        {
+            <div class="row g-3">
+                @foreach (var p in Model.Projects)
+                {
+                    <div class="col-md-6">
+                        <a asp-controller="Board" asp-action="Kanban" asp-route-id="@p.Project.Id" class="dash-quick d-block">
+                            <div class="d-flex align-items-center gap-2 mb-2"><span class="key-badge">@p.Project.Key</span><b class="text-truncate">@p.Project.Name</b></div>
+                            <small class="d-block mb-2">@p.Workspace.Name · @p.Done/@p.Total tasks done</small>
+                            <div class="progress progress-thin"><div class="progress-bar" style="width:@(p.Percent)%"></div></div>
+                        </a>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="col-lg-5">
+        <div class="dash-card">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="mb-0">Recent notifications</h3>
+                <a asp-controller="Notifications" asp-action="Index" class="small text-decoration-none">See all</a>
+            </div>
+            @if (!Model.Recent.Any())
+            {
+                <p class="text-muted small mb-0">Nothing new.</p>
+            }
+            else
+            {
+                <ul class="dash-activity">
+                    @foreach (var n in Model.Recent)
+                    {
+                        <li>
+                            <i class="fa-solid fa-circle-dot @(n.IsRead ? "text-muted" : "")"></i>
+                            <div>@n.Message<small>@n.CreatedAt.ToString("MMM dd, HH:mm") UTC</small></div>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+</div>
+
+<div data-dashboard-widget="quick-access"><h3 class="h6 fw-bold mb-3">Quick access</h3>
+<div class="row g-3">
+    <div class="col-md-6 col-xl-3"><a class="dash-quick" asp-controller="Workspaces" asp-action="Index"><i class="main fa-solid fa-layer-group"></i><span><b>Workspaces</b><small>Members, roles & invitations</small></span></a></div>
+    <div class="col-md-6 col-xl-3"><a class="dash-quick" asp-controller="Time" asp-action="Index"><i class="main fa-regular fa-clock"></i><span><b>Time Tracking</b><small>Timer and timesheet</small></span></a></div>
+    <div class="col-md-6 col-xl-3"><a class="dash-quick" asp-controller="Analytics" asp-action="Index"><i class="main fa-solid fa-chart-line"></i><span><b>Analytics</b><small>Burndown, workload, performance</small></span></a></div>
+    <div class="col-md-6 col-xl-3"><a class="dash-quick" asp-controller="Account" asp-action="Profile"><i class="main fa-regular fa-user"></i><span><b>My Profile</b><small>Name and job role</small></span></a></div>
+</div>
+
+</div>
+<div class="modal fade" id="dashboardWidgetsModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content tf-modal"><div class="modal-header"><h5 class="modal-title">Customize dashboard</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p class="text-muted small">Choose which dashboard sections are visible on this device.</p><div class="form-check mb-3"><input class="form-check-input" type="checkbox" data-widget-toggle="stats" id="widgetStats" checked><label class="form-check-label" for="widgetStats">Summary cards</label></div><div class="form-check mb-3"><input class="form-check-input" type="checkbox" data-widget-toggle="status-deadlines" id="widgetStatus" checked><label class="form-check-label" for="widgetStatus">Tasks by status and upcoming deadlines</label></div><div class="form-check mb-3"><input class="form-check-input" type="checkbox" data-widget-toggle="projects-notifications" id="widgetProjects" checked><label class="form-check-label" for="widgetProjects">My projects and notifications</label></div><div class="form-check"><input class="form-check-input" type="checkbox" data-widget-toggle="quick-access" id="widgetQuick" checked><label class="form-check-label" for="widgetQuick">Quick access</label></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" id="resetDashboardWidgets">Reset defaults</button><button type="button" class="btn btn-primary" data-bs-dismiss="modal">Done</button></div></div></div></div>
+@section Scripts { <script>
+(function(){
+ const keys = ['stats','status-deadlines','projects-notifications','quick-access'];
+ const apply = (key, visible) => { document.querySelectorAll('[data-dashboard-widget="'+key+'"]').forEach(el => el.classList.toggle('d-none', !visible)); const c=document.querySelector('[data-widget-toggle="'+key+'"]'); if(c)c.checked=visible; };
+ keys.forEach(key => { let visible=true; try { const v=localStorage.getItem('tf-dashboard-'+key); if(v!==null) visible=v==='1'; } catch(e){} apply(key,visible); });
+ document.querySelectorAll('[data-widget-toggle]').forEach(c => c.addEventListener('change',()=>{ const key=c.dataset.widgetToggle; apply(key,c.checked); try{localStorage.setItem('tf-dashboard-'+key,c.checked?'1':'0');}catch(e){} }));
+ document.getElementById('resetDashboardWidgets')?.addEventListener('click',()=>{ keys.forEach(key=>{apply(key,true);try{localStorage.removeItem('tf-dashboard-'+key);}catch(e){}}); });
+})();
+</script> }

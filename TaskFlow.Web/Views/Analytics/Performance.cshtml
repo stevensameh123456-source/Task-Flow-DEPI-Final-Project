@@ -1,0 +1,63 @@
+@model PerformanceVM
+@{
+    ViewData["Title"] = "Employee performance";
+}
+<div class="pg-head">
+    <div><div class="crumbs"><a asp-action="Index">Analytics</a> <i class="fa-solid fa-chevron-right"></i> <span>Performance</span></div>
+        <h1 class="pg-title">Team contribution ranking</h1><p class="pg-sub">A balanced score for completed work, deadline performance and overdue workload in <b>@Model.Workspace.Name</b>.</p></div>
+    @if (Model.Workspaces.Count > 1)
+    {
+        <div class="dropdown">
+            <button class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown">@Model.Workspace.Name</button>
+            <ul class="dropdown-menu dropdown-menu-end tf-dropdown">
+                @foreach (var w in Model.Workspaces) { <li><a class="dropdown-item @(w.Id == Model.Workspace.Id ? "active" : "")" asp-action="Performance" asp-route-workspaceId="@w.Id">@w.Name</a></li> }
+            </ul>
+        </div>
+    }
+</div>
+<div class="tf-card mb-3 leaderboard-note">
+    <div class="d-flex align-items-start gap-3"><i class="fa-solid fa-scale-balanced text-primary mt-1"></i><div><b>How the score works</b><p class="text-muted small mb-0">45% completion rate + 30% on-time delivery + up to 20 points for completed-task volume − up to 15 points for overdue tasks. Logged hours are shown for context and do not increase the score.</p></div></div>
+</div>
+@if (!Model.Rows.Any())
+{
+    <div class="empty-state"><i class="fa-solid fa-ranking-star"></i><p>No data yet.</p></div>
+}
+else
+{
+    <div class="tf-card p-0 table-responsive">
+        <table class="table tf-table align-middle mb-0">
+            <thead><tr><th>Rank</th><th>Member</th><th class="text-center">Score</th><th class="text-center">Assigned</th><th class="text-center">Done</th><th class="text-center">Open</th><th class="text-center">Overdue</th><th class="text-end">Logged</th><th style="min-width:180px">On time</th></tr></thead>
+            <tbody>
+            @{ var rank = 0; }
+            @foreach (var r in Model.Rows.OrderByDescending(r => r.PerformanceScore).ThenByDescending(r => r.Done).ThenBy(r => r.Name))
+            {
+                rank++;
+                <tr>
+                    <td><span class="contributor-rank @(rank == 1 ? "rank-first" : rank == 2 ? "rank-second" : rank == 3 ? "rank-third" : "")">#@rank</span></td>
+                    <td><div class="d-flex align-items-center gap-2"><span class="avatar-sm">@UserExtensions.Initials(r.Name)</span><b>@r.Name</b></div></td>
+                    <td class="text-center"><span class="score-pill @(r.PerformanceScore >= 80 ? "score-high" : r.PerformanceScore >= 55 ? "score-mid" : "score-low")">@r.PerformanceScore</span></td>
+                    <td class="text-center">@r.Assigned</td>
+                    <td class="text-center">@r.Done</td>
+                    <td class="text-center">@r.Open</td>
+                    <td class="text-center @(r.Overdue > 0 ? "text-danger fw-semibold" : "")">@r.Overdue</td>
+                    <td class="text-end">@UserExtensions.Minutes(r.LoggedMinutes)</td>
+                    <td>
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="progress progress-thin flex-grow-1"><div class="progress-bar @(r.OnTimePercent >= 80 ? "bg-success" : r.OnTimePercent >= 50 ? "bg-warning" : "bg-danger")" style="width:@(r.OnTimePercent)%"></div></div>
+                            <small>@r.OnTimePercent%</small>
+                        </div>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}
+@section Styles {
+<style>
+.contributor-rank{display:inline-grid;place-items:center;min-width:36px;height:32px;border-radius:10px;background:var(--tf-primary-soft);color:var(--tf-primary);font-weight:800;font-size:12px}
+.rank-first{background:#fff1c9;color:#a66b00}.rank-second{background:#edf0f5;color:#657184}.rank-third{background:#fbe6d9;color:#a75a2a}
+.score-pill{display:inline-grid;place-items:center;min-width:42px;height:30px;border-radius:9px;font-weight:800;font-variant-numeric:tabular-nums}.score-high{background:#e5f6ee;color:#18794e}.score-mid{background:#fff4d6;color:#946200}.score-low{background:#fde8e7;color:#b42318}
+.leaderboard-note{border-left:3px solid var(--tf-primary)}
+</style>
+}

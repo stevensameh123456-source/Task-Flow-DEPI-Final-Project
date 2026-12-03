@@ -1,25 +1,9 @@
-﻿using System.Security.Cryptography;
-using System.Text;
+using System.Security.Cryptography;
+using TaskFlow.Services.Features.Invitations.Interfaces;
 
 namespace TaskFlow.Services.Features.Invitations.Services;
 
-public class InvitationTokenGenerator
+public class InvitationTokenGenerator : IInvitationTokenGenerator
 {
-    public string GenerateToken()
-    {
-        byte[] tokenBytes = RandomNumberGenerator.GetBytes(32);
-
-        return Convert.ToBase64String(tokenBytes)
-            .Replace("+", "-")
-            .Replace("/", "_")
-            .TrimEnd('=');
-    }
-
-    public string HashToken(string token)
-    {
-        byte[] hashBytes = SHA256.HashData(
-            Encoding.UTF8.GetBytes(token));
-
-        return Convert.ToHexString(hashBytes);
-    }
+    public string Generate() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant(); // 48 random characters
 }

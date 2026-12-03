@@ -1,4 +1,7 @@
-﻿// Features/Workspaces/DTOs/CreateWorkspaceDto.cs
 namespace TaskFlow.Services.Features.Workspaces.DTOs;
 
-public record CreateWorkspaceDto(string Name, string? Description);
+public class CreateWorkspaceDto
+{
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+}

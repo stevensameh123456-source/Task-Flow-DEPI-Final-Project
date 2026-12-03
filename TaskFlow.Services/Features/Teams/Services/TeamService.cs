@@ -1,204 +1,140 @@
-﻿// Features/Teams/Services/TeamService.cs
 using FluentValidation;
+using TaskFlow.Data;
 using TaskFlow.Data.Entities;
-using TaskFlow.Data.Interfaces;
 using TaskFlow.Services.Common.Abstractions;
-using TaskFlow.Services.Common.Constants;
 using TaskFlow.Services.Common.Exceptions;
-using TaskFlow.Services.Common.Results;
+using TaskFlow.Services.Common.Validation;
 using TaskFlow.Services.Features.Permissions.Interfaces;
 using TaskFlow.Services.Features.Permissions.Policies;
 using TaskFlow.Services.Features.Teams.DTOs;
 using TaskFlow.Services.Features.Teams.Interfaces;
 using TaskFlow.Services.Features.Teams.Mappers;
-using TaskStatus = TaskFlow.Data.Entities.TaskStatus;
+using TaskFlow.Services.Features.Teams.Policies;
 
 namespace TaskFlow.Services.Features.Teams.Services;
 
 public class TeamService : ITeamService
 {
+    public const int MaxTeamMembers = TeamLimits.MaxTeamMembers;
+
     private readonly IUnitOfWork _uow;
     private readonly IPermissionService _permissions;
-    private readonly ICurrentUser _currentUser;
+    private readonly IUserDirectory _users;
     private readonly IAuditLogger _audit;
     private readonly IValidator<CreateTeamDto> _createValidator;
+    private readonly IValidator<AddTeamMemberDto> _addMemberValidator;
 
-    public TeamService(IUnitOfWork uow, IPermissionService permissions,
-        ICurrentUser currentUser, IAuditLogger audit, IValidator<CreateTeamDto> createValidator)
+    public TeamService(IUnitOfWork uow, IPermissionService permissions, IUserDirectory users, IAuditLogger audit,
+                       IValidator<CreateTeamDto> createValidator, IValidator<AddTeamMemberDto> addMemberValidator)
     {
         _uow = uow;
         _permissions = permissions;
-        _currentUser = currentUser;
+        _users = users;
         _audit = audit;
         _createValidator = createValidator;
+        _addMemberValidator = addMemberValidator;
     }
 
-    private IGenericRepository<Team> Teams => _uow.Repository<Team>();
-    private IGenericRepository<ApplicationUser> Users => _uow.Repository<ApplicationUser>();
-
-    public async Task<ServiceResult<TeamResponseDto>> CreateAsync(CreateTeamDto dto)
+    public async Task<TeamResponseDto> CreateAsync(int workspaceId, string userId, CreateTeamDto dto)
     {
-        var validation = await _createValidator.ValidateAsync(dto);
-        if (!validation.IsValid)
-            return ServiceResult<TeamResponseDto>.Failure(validation.Errors[0].ErrorMessage);
+        await _permissions.RequireAsync(workspaceId, userId, Permission.ManageTeams);
+        await _createValidator.EnsureValidAsync(dto);
 
-        await EnsureCanManageAsync();
+        var name = dto.Name.Trim();
+        if (await _uow.Teams.NameExistsAsync(workspaceId, name))
+            throw new BusinessRuleException($"There is already a team called \"{name}\" in this workspace.");
 
-        var project = await _uow.Repository<Project>().GetByIdAsync(dto.ProjectId);
-        if (project is null)
-            return ServiceResult<TeamResponseDto>.Failure("Project not found.");
-        if (project.Status is ProjectStatus.Completed or ProjectStatus.Cancelled)
-            return ServiceResult<TeamResponseDto>.Failure($"Cannot add a team to a {project.Status} project.");
-
-        if (!await _permissions.HasRoleAsync(dto.LeaderId, RoleNames.TeamLeader))
-            return ServiceResult<TeamResponseDto>.Failure("The selected user is not a Team Leader.");
-
-        var leader = await Users.GetByIdAsync(dto.LeaderId)
-            ?? throw new NotFoundException(nameof(ApplicationUser), dto.LeaderId);
-
-        // Team Rule 1: الموظف (والقائد) في فريق واحد فقط
-        if (leader.TeamId is not null)
-            return ServiceResult<TeamResponseDto>.Failure("This leader already belongs to a team.");
-
-        var team = new Team
-        {
-            Name = dto.Name.Trim(),
-            Description = dto.Description?.Trim(),
-            ProjectId = dto.ProjectId,
-            LeaderId = dto.LeaderId
-        };
-        await Teams.AddAsync(team);
+        var team = new Team { WorkspaceId = workspaceId, Name = name, Description = TextHelper.CleanOrNull(dto.Description) };
+        await _uow.Teams.AddAsync(team);
         await _uow.SaveChangesAsync();
-
-        leader.TeamId = team.Id;
-        Users.Update(leader);
-        await _uow.SaveChangesAsync();
-        await _audit.LogAsync("TeamCreated", nameof(Team), team.Id);
-
-        return ServiceResult<TeamResponseDto>.Success(await MapAsync(team));
+        await _audit.LogAsync(userId, "TeamCreated", nameof(Team), team.Id, name, workspaceId);
+        return await ToResponseAsync(team);
     }
 
-    public async Task<ServiceResult<TeamResponseDto>> UpdateAsync(int id, string name, string? description)
+    public async Task<List<TeamResponseDto>> GetByWorkspaceAsync(int workspaceId, string userId)
     {
-        await EnsureCanManageAsync();
-
-        if (string.IsNullOrWhiteSpace(name) || name.Trim().Length < 2)
-            return ServiceResult<TeamResponseDto>.Failure("Team name must be at least 2 characters.");
-
-        var team = await Teams.GetByIdAsync(id)
-            ?? throw new NotFoundException(nameof(Team), id);
-
-        team.Name = name.Trim();
-        team.Description = description?.Trim();
-        Teams.Update(team);
-        await _uow.SaveChangesAsync();
-        await _audit.LogAsync("TeamUpdated", nameof(Team), id);
-
-        return ServiceResult<TeamResponseDto>.Success(await MapAsync(team));
-    }
-
-    public async Task<ServiceResult<TeamResponseDto>> GetByIdAsync(int id)
-    {
-        var team = await Teams.GetByIdAsync(id);
-        return team is null
-            ? ServiceResult<TeamResponseDto>.Failure("Team not found.")
-            : ServiceResult<TeamResponseDto>.Success(await MapAsync(team));
-    }
-
-    public async Task<ServiceResult<IReadOnlyList<TeamResponseDto>>> GetByProjectAsync(int projectId)
-    {
-        var teams = await Teams.FindAsync(t => t.ProjectId == projectId);
+        await _permissions.RequireAsync(workspaceId, userId, Permission.ViewWorkspace);
         var result = new List<TeamResponseDto>();
-        foreach (var t in teams)
-            result.Add(await MapAsync(t));
-
-        return ServiceResult<IReadOnlyList<TeamResponseDto>>.Success(result);
+        foreach (var team in (await _uow.Teams.GetByWorkspaceAsync(workspaceId)).OrderBy(t => t.Name)) result.Add(await ToResponseAsync(team));
+        return result;
     }
 
-    public async Task<ServiceResult> AssignLeaderAsync(int teamId, int leaderId)
+    public async Task<TeamResponseDto> AddMemberAsync(int teamId, string userId, AddTeamMemberDto dto)
     {
-        await EnsureCanManageAsync();
+        var team = await LoadAsync(teamId, userId);
+        await _addMemberValidator.EnsureValidAsync(dto);
 
-        var team = await Teams.GetByIdAsync(teamId)
-            ?? throw new NotFoundException(nameof(Team), teamId);
+        // only people who are already inside the workspace can join one of its teams
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(team.WorkspaceId))!;
+        var workspaceMember = workspace.Members.FirstOrDefault(m => m.UserId == dto.UserId);
+        if (workspaceMember == null)
+            throw new BusinessRuleException("Only members of the workspace can join a team. Invite the person to the workspace first.");
+        if (workspaceMember.Role < WorkspaceRole.Member)
+            throw new BusinessRuleException("A Viewer cannot be added to a working team. Promote them to Member first.");
+        if (team.Members.Any(m => m.UserId == dto.UserId))
+            throw new BusinessRuleException("This person is already in the team.");
+        if (team.Members.Count >= TeamLimits.MaxTeamMembers)
+            throw new BusinessRuleException($"A team can have at most {TeamLimits.MaxTeamMembers} members.");
 
-        if (!await _permissions.HasRoleAsync(leaderId, RoleNames.TeamLeader))
-            return ServiceResult.Failure("The selected user is not a Team Leader.");
-
-        var newLeader = await Users.GetByIdAsync(leaderId)
-            ?? throw new NotFoundException(nameof(ApplicationUser), leaderId);
-
-        if (newLeader.TeamId is not null && newLeader.TeamId != teamId)
-            return ServiceResult.Failure("This leader already belongs to another team.");
-
-        team.LeaderId = leaderId;
-        newLeader.TeamId = teamId;
-        Teams.Update(team);
-        Users.Update(newLeader);
+        if (dto.IsLead)
+        {
+            var leadUser = await _users.FindByIdAsync(dto.UserId);
+            if (leadUser?.JobRole != JobRole.TeamLeader)
+                throw new BusinessRuleException("Only a user with the Team Leader job role can be the team's lead.");
+            if (team.Members.Any(m => m.IsLead))
+                throw new BusinessRuleException("This team already has a Team Leader. Change or remove the current lead first.");
+        }
+        team.Members.Add(new TeamMember { TeamId = team.Id, UserId = dto.UserId, IsLead = dto.IsLead });
         await _uow.SaveChangesAsync();
-        await _audit.LogAsync("TeamLeaderAssigned", nameof(Team), teamId);
-
-        return ServiceResult.Success();
+        await _audit.LogAsync(userId, "TeamMemberAdded", nameof(Team), teamId, dto.UserId, team.WorkspaceId);
+        return await ToResponseAsync(team);
     }
 
-    public async Task<ServiceResult> AddEmployeeAsync(int teamId, int employeeId)
+    public async Task RemoveMemberAsync(int teamId, string userId, string memberUserId)
     {
-        await EnsureCanManageAsync();
-
-        if (!await Teams.ExistsAsync(t => t.Id == teamId))
-            throw new NotFoundException(nameof(Team), teamId);
-
-        var employee = await Users.GetByIdAsync(employeeId)
-            ?? throw new NotFoundException(nameof(ApplicationUser), employeeId);
-
-        if (!employee.IsActive)
-            return ServiceResult.Failure("This user account is inactive.");
-        if (employee.TeamId == teamId)
-            return ServiceResult.Success();
-        if (employee.TeamId is not null)
-            return ServiceResult.Failure("This employee already belongs to another team.");
-
-        employee.TeamId = teamId;
-        Users.Update(employee);
+        var team = await LoadAsync(teamId, userId);
+        var member = team.Members.FirstOrDefault(m => m.UserId == memberUserId)
+                     ?? throw new BusinessRuleException("This person is not in the team.");
+        team.Members.Remove(member);
         await _uow.SaveChangesAsync();
-        await _audit.LogAsync("EmployeeAddedToTeam", nameof(Team), teamId);
-
-        return ServiceResult.Success();
+        await _audit.LogAsync(userId, "TeamMemberRemoved", nameof(Team), teamId, memberUserId, team.WorkspaceId);
     }
 
-    public async Task<ServiceResult> RemoveEmployeeAsync(int teamId, int employeeId)
+    public async Task SetLeadAsync(int teamId, string userId, string memberUserId, bool isLead)
     {
-        await EnsureCanManageAsync();
-
-        var team = await Teams.GetByIdAsync(teamId)
-            ?? throw new NotFoundException(nameof(Team), teamId);
-        var employee = await Users.GetByIdAsync(employeeId)
-            ?? throw new NotFoundException(nameof(ApplicationUser), employeeId);
-
-        if (employee.TeamId != teamId)
-            return ServiceResult.Failure("This employee is not in the team.");
-        if (team.LeaderId == employeeId)
-            return ServiceResult.Failure("Assign another leader before removing the current one.");
-
-        var hasOpenTasks = await _uow.Repository<TaskItem>()
-            .ExistsAsync(t => t.AssignedEmployeeId == employeeId && t.Status != TaskStatus.Completed);
-        if (hasOpenTasks)
-            return ServiceResult.Failure("The employee still has unfinished tasks. Reassign them first.");
-
-        employee.TeamId = null;
-        Users.Update(employee);
+        var team = await LoadAsync(teamId, userId);
+        var member = team.Members.FirstOrDefault(m => m.UserId == memberUserId)
+                     ?? throw new BusinessRuleException("This person is not in the team.");
+        if (isLead)
+        {
+            var leadUser = await _users.FindByIdAsync(memberUserId);
+            var workspace = await _uow.Workspaces.GetWithMembersAsync(team.WorkspaceId);
+            var workspaceMember = workspace?.Members.FirstOrDefault(m => m.UserId == memberUserId);
+            if (leadUser?.JobRole != JobRole.TeamLeader || workspaceMember == null || workspaceMember.Role < WorkspaceRole.Member)
+                throw new BusinessRuleException("The team's lead must have the Team Leader job role and be an active workspace Member or higher.");
+            foreach (var currentLead in team.Members.Where(m => m.IsLead && m.Id != member.Id))
+                currentLead.IsLead = false;
+        }
+        member.IsLead = isLead;
         await _uow.SaveChangesAsync();
-        await _audit.LogAsync("EmployeeRemovedFromTeam", nameof(Team), teamId);
-
-        return ServiceResult.Success();
     }
 
-    private int RequireUser()
-        => _currentUser.UserId ?? throw new UnauthorizedOperationException("You must be signed in.");
+    public async Task DeleteAsync(int teamId, string userId)
+    {
+        var team = await LoadAsync(teamId, userId);
+        _uow.Teams.Remove(team);
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "TeamDeleted", nameof(Team), teamId, team.Name, team.WorkspaceId);
+    }
 
-    private Task EnsureCanManageAsync()
-        => _permissions.EnsurePermissionAsync(RequireUser(), AppPermissions.ManageTeams);
+    /// <summary>Loads the team and checks that the acting user may manage teams in its workspace.</summary>
+    private async Task<Team> LoadAsync(int teamId, string userId)
+    {
+        var team = await _uow.Teams.GetWithMembersAsync(teamId) ?? throw new NotFoundException("Team not found.");
+        await _permissions.RequireAsync(team.WorkspaceId, userId, Permission.ManageTeams);
+        return team;
+    }
 
-    private async Task<TeamResponseDto> MapAsync(Team t)
-        => TeamMapper.ToDto(t, await Users.CountAsync(u => u.TeamId == t.Id));
+    private async Task<TeamResponseDto> ToResponseAsync(Team team) =>
+        TeamMapper.ToDto(team, await _users.NamesAsync(team.Members.Select(m => m.UserId)));
 }

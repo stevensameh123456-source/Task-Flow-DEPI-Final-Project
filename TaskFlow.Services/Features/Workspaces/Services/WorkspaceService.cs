@@ -1,280 +1,159 @@
-﻿using System.Linq;
 using FluentValidation;
+using TaskFlow.Data;
 using TaskFlow.Data.Entities;
-using TaskFlow.Data.Interfaces;
 using TaskFlow.Services.Common.Abstractions;
 using TaskFlow.Services.Common.Exceptions;
-using TaskFlow.Services.Common.Results;
+using TaskFlow.Services.Common.Validation;
+using TaskFlow.Services.Features.Permissions.Interfaces;
+using TaskFlow.Services.Features.Permissions.Policies;
 using TaskFlow.Services.Features.Workspaces.DTOs;
 using TaskFlow.Services.Features.Workspaces.Interfaces;
 using TaskFlow.Services.Features.Workspaces.Mappers;
+using TaskFlow.Services.Features.Workspaces.Policies;
 
 namespace TaskFlow.Services.Features.Workspaces.Services;
 
 public class WorkspaceService : IWorkspaceService
 {
     private readonly IUnitOfWork _uow;
-    private readonly ICurrentUser _currentUser;
+    private readonly IPermissionService _permissions;
+    private readonly IUserDirectory _users;
     private readonly IAuditLogger _audit;
     private readonly IValidator<CreateWorkspaceDto> _createValidator;
+    private readonly IValidator<UpdateWorkspaceDto> _updateValidator;
+    private readonly IValidator<AddWorkspaceMemberDto> _addMemberValidator;
+    private readonly IValidator<ChangeMemberRoleDto> _changeRoleValidator;
 
-    public WorkspaceService(
-        IUnitOfWork uow,
-        ICurrentUser currentUser,
-        IAuditLogger audit,
-        IValidator<CreateWorkspaceDto> createValidator)
+    public WorkspaceService(IUnitOfWork uow, IPermissionService permissions, IUserDirectory users, IAuditLogger audit,
+                            IValidator<CreateWorkspaceDto> createValidator, IValidator<UpdateWorkspaceDto> updateValidator,
+                            IValidator<AddWorkspaceMemberDto> addMemberValidator, IValidator<ChangeMemberRoleDto> changeRoleValidator)
     {
         _uow = uow;
-        _currentUser = currentUser;
+        _permissions = permissions;
+        _users = users;
         _audit = audit;
         _createValidator = createValidator;
+        _updateValidator = updateValidator;
+        _addMemberValidator = addMemberValidator;
+        _changeRoleValidator = changeRoleValidator;
     }
 
-    private IGenericRepository<Workspace> Workspaces =>
-        _uow.Repository<Workspace>();
-
-    private IGenericRepository<WorkspaceMember> Members =>
-        _uow.Repository<WorkspaceMember>();
-
-    public async Task<ServiceResult<WorkspaceResponseDto>> CreateAsync(CreateWorkspaceDto dto)
+    public async Task<WorkspaceResponseDto> CreateAsync(string userId, CreateWorkspaceDto dto)
     {
-        var validation = await _createValidator.ValidateAsync(dto);
+        await _createValidator.EnsureValidAsync(dto);
+        if (await _uow.Workspaces.CountOwnedAsync(userId) >= WorkspaceLimits.MaxOwnedWorkspaces)
+            throw new BusinessRuleException($"You can own at most {WorkspaceLimits.MaxOwnedWorkspaces} workspaces.");
 
-        if (!validation.IsValid)
-            return ServiceResult<WorkspaceResponseDto>.Failure(validation.Errors[0].ErrorMessage);
+        var workspace = new Workspace { Name = dto.Name.Trim(), Description = TextHelper.CleanOrNull(dto.Description), OwnerId = userId };
+        workspace.Members.Add(new WorkspaceMember { UserId = userId, Role = WorkspaceRole.Owner }); // the creator is the Owner
 
-        var userId = RequireUser();
-
-        var workspace = new Workspace
-        {
-            Name = dto.Name.Trim(),
-            Description = dto.Description?.Trim(),
-            OwnerId = userId
-        };
-
-        workspace.Members.Add(new WorkspaceMember
-        {
-            UserId = userId,
-            Role = WorkspaceRole.Owner
-        });
-
-        await Workspaces.AddAsync(workspace);
+        await _uow.Workspaces.AddAsync(workspace);
         await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync("WorkspaceCreated", nameof(Workspace), workspace.Id);
-
-        return ServiceResult<WorkspaceResponseDto>.Success(await MapAsync(workspace));
+        await _audit.LogAsync(userId, "WorkspaceCreated", nameof(Workspace), workspace.Id, workspace.Name, workspace.Id);
+        return await ToResponseAsync(workspace);
     }
 
-    public async Task<ServiceResult<WorkspaceResponseDto>> UpdateAsync(int id, UpdateWorkspaceDto dto)
+    public async Task<List<WorkspaceResponseDto>> GetForUserAsync(string userId)
     {
-        await EnsureWorkspaceAdminAsync(id);
-
-        if (string.IsNullOrWhiteSpace(dto.Name) || dto.Name.Trim().Length < 3)
-            return ServiceResult<WorkspaceResponseDto>.Failure("Workspace name must be at least 3 characters.");
-
-        var workspace = await Workspaces.GetByIdAsync(id)
-            ?? throw new NotFoundException(nameof(Workspace), id);
-
-        workspace.Name = dto.Name.Trim();
-        workspace.Description = dto.Description?.Trim();
-
-        Workspaces.Update(workspace);
-        await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync("WorkspaceUpdated", nameof(Workspace), id);
-
-        return ServiceResult<WorkspaceResponseDto>.Success(await MapAsync(workspace));
-    }
-
-    public async Task<ServiceResult<WorkspaceResponseDto>> GetByIdAsync(int id)
-    {
-        await EnsureMemberAsync(id);
-
-        var workspace = await Workspaces.GetByIdAsync(id);
-
-        return workspace is null
-            ? ServiceResult<WorkspaceResponseDto>.Failure("Workspace not found.")
-            : ServiceResult<WorkspaceResponseDto>.Success(await MapAsync(workspace));
-    }
-
-    public async Task<ServiceResult<IReadOnlyList<WorkspaceResponseDto>>> GetMineAsync()
-    {
-        var userId = RequireUser();
-
-        var allMemberships = await Members.GetAllAsync();
-
-        var memberships = allMemberships
-            .Where(m => m.UserId == userId)
-            .ToList();
-
         var result = new List<WorkspaceResponseDto>();
+        foreach (var workspace in await _uow.Workspaces.GetForUserAsync(userId)) result.Add(await ToResponseAsync(workspace));
+        return result;
+    }
 
-        foreach (var membership in memberships)
+    public async Task<WorkspaceResponseDto> GetAsync(int workspaceId, string userId)
+    {
+        await _permissions.RequireAsync(workspaceId, userId, Permission.ViewWorkspace);
+        return await ToResponseAsync((await _uow.Workspaces.GetWithMembersAsync(workspaceId))!);
+    }
+
+    public async Task<WorkspaceResponseDto> UpdateAsync(int workspaceId, string userId, UpdateWorkspaceDto dto)
+    {
+        await _permissions.RequireAsync(workspaceId, userId, Permission.ManageWorkspace);
+        await _updateValidator.EnsureValidAsync(dto);
+
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(workspaceId))!;
+        workspace.Name = dto.Name.Trim();
+        workspace.Description = TextHelper.CleanOrNull(dto.Description);
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "WorkspaceUpdated", nameof(Workspace), workspaceId, workspace.Name, workspaceId);
+        return await ToResponseAsync(workspace);
+    }
+
+    public async Task DeleteAsync(int workspaceId, string userId)
+    {
+        await _permissions.RequireAsync(workspaceId, userId, Permission.DeleteWorkspace);
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(workspaceId))!;
+        _uow.Workspaces.Remove(workspace);
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "WorkspaceDeleted", nameof(Workspace), workspaceId, workspace.Name);
+    }
+
+    public async Task AddMemberAsync(int workspaceId, string userId, AddWorkspaceMemberDto dto)
+    {
+        await _addMemberValidator.EnsureValidAsync(dto);
+        var actor = await _permissions.RequireAsync(workspaceId, userId, Permission.InviteMembers);
+        if (!RolePermissionMatrix.CanAssign(actor.Role, dto.Role))
+            throw new UnauthorizedOperationException($"You can only give roles below your own role ({actor.Role}).");
+
+        var user = await _users.FindByIdAsync(dto.UserId)
+                   ?? throw new NotFoundException("No registered user was found. Send an invitation by e-mail instead.");
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(workspaceId))!;
+        if (workspace.Members.Any(m => m.UserId == user.Id))
+            throw new BusinessRuleException("This person is already a member of the workspace.");
+        if (workspace.Members.Count >= WorkspaceLimits.MaxMembers)
+            throw new BusinessRuleException($"A workspace can have at most {WorkspaceLimits.MaxMembers} members.");
+
+        workspace.Members.Add(new WorkspaceMember { WorkspaceId = workspaceId, UserId = user.Id, Role = dto.Role });
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "MemberAdded", nameof(WorkspaceMember), null, $"{user.FullName} as {dto.Role}", workspaceId);
+    }
+
+    public async Task ChangeMemberRoleAsync(int workspaceId, string userId, ChangeMemberRoleDto dto)
+    {
+        await _changeRoleValidator.EnsureValidAsync(dto);
+        var actor = await _permissions.RequireAsync(workspaceId, userId, Permission.ManageMembers);
+        if (userId == dto.UserId) throw new BusinessRuleException("You cannot change your own role.");
+
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(workspaceId))!;
+        var target = workspace.Members.FirstOrDefault(m => m.UserId == dto.UserId)
+                     ?? throw new BusinessRuleException("This person is not a member of the workspace.");
+
+        if (!RolePermissionMatrix.CanManage(actor.Role, target.Role))
+            throw new UnauthorizedOperationException("You can only change the role of people below your own role.");
+        if (!RolePermissionMatrix.CanAssign(actor.Role, dto.Role))
+            throw new UnauthorizedOperationException($"You can only give roles below your own role ({actor.Role}).");
+
+        var old = target.Role;
+        target.Role = dto.Role;
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "MemberRoleChanged", nameof(WorkspaceMember), target.Id, $"{old} -> {dto.Role}", workspaceId);
+    }
+
+    public async Task RemoveMemberAsync(int workspaceId, string userId, string memberUserId)
+    {
+        var actor = await _permissions.RequireMemberAsync(workspaceId, userId);
+        var workspace = (await _uow.Workspaces.GetWithMembersAsync(workspaceId))!;
+        var target = workspace.Members.FirstOrDefault(m => m.UserId == memberUserId)
+                     ?? throw new BusinessRuleException("This person is not a member of the workspace.");
+
+        if (target.Role == WorkspaceRole.Owner)
+            throw new BusinessRuleException("The owner cannot be removed and cannot leave. Delete the workspace instead.");
+
+        if (userId != memberUserId) // removing somebody else needs the permission AND a higher role
         {
-            var workspace = await Workspaces.GetByIdAsync(membership.WorkspaceId);
-
-            if (workspace is not null)
-                result.Add(await MapAsync(workspace));
+            await _permissions.RequireAsync(workspaceId, userId, Permission.ManageMembers);
+            if (!RolePermissionMatrix.CanManage(actor.Role, target.Role))
+                throw new UnauthorizedOperationException("You can only remove people below your own role.");
         }
 
-        return ServiceResult<IReadOnlyList<WorkspaceResponseDto>>.Success(result);
-    }
-
-    public async Task<ServiceResult<IReadOnlyList<WorkspaceMemberDto>>> GetMembersAsync(int workspaceId)
-    {
-        await EnsureMemberAsync(workspaceId);
-
-        var allMembers = await Members.GetAllAsync();
-
-        var members = allMembers
-            .Where(m => m.WorkspaceId == workspaceId)
-            .ToList();
-
-        var ids = members.Select(m => m.UserId).ToList();
-
-        var allUsers = await _uow.Repository<ApplicationUser>().GetAllAsync();
-
-        var users = allUsers
-            .Where(u => ids.Contains(u.Id))
-            .ToList();
-
-        var names = users.ToDictionary(u => u.Id, u => u.FullName);
-
-        var result = members
-            .Select(m => WorkspaceMapper.ToDto(
-                m,
-                names.GetValueOrDefault(m.UserId, "Unknown")))
-            .ToList();
-
-        return ServiceResult<IReadOnlyList<WorkspaceMemberDto>>.Success(result);
-    }
-
-    public async Task<ServiceResult> AddMemberAsync(int workspaceId, AddWorkspaceMemberDto dto)
-    {
-        await EnsureWorkspaceAdminAsync(workspaceId);
-
-        if (dto.Role == WorkspaceRole.Owner)
-            return ServiceResult.Failure("A workspace has a single owner.");
-
-        var user = await _uow.Repository<ApplicationUser>().GetByIdAsync(dto.UserId);
-
-        if (user is null || !user.IsActive)
-            return ServiceResult.Failure("User not found or inactive.");
-
-        var allMembers = await Members.GetAllAsync();
-
-        if (allMembers.Any(m =>
-            m.WorkspaceId == workspaceId &&
-            m.UserId == dto.UserId))
-        {
-            return ServiceResult.Failure("The user is already a member.");
-        }
-
-        await Members.AddAsync(new WorkspaceMember
-        {
-            WorkspaceId = workspaceId,
-            UserId = dto.UserId,
-            Role = dto.Role
-        });
+        workspace.Members.Remove(target);
+        foreach (var team in await _uow.Teams.GetByWorkspaceAsync(workspaceId)) // leaves its teams too
+            team.Members.RemoveAll(m => m.UserId == memberUserId);
 
         await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync("WorkspaceMemberAdded", nameof(Workspace), workspaceId);
-
-        return ServiceResult.Success();
+        await _audit.LogAsync(userId, userId == memberUserId ? "MemberLeft" : "MemberRemoved", nameof(WorkspaceMember), target.Id, memberUserId, workspaceId);
     }
 
-    public async Task<ServiceResult> ChangeMemberRoleAsync(int workspaceId, int userId, WorkspaceRole role)
-    {
-        await EnsureWorkspaceAdminAsync(workspaceId);
-
-        if (role == WorkspaceRole.Owner)
-            return ServiceResult.Failure("A workspace has a single owner.");
-
-        var member = await FindMemberAsync(workspaceId, userId);
-
-        if (member is null)
-            return ServiceResult.Failure("Member not found.");
-
-        if (member.Role == WorkspaceRole.Owner)
-            return ServiceResult.Failure("The owner's role cannot be changed.");
-
-        member.Role = role;
-
-        Members.Update(member);
-        await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync("WorkspaceRoleChanged", nameof(Workspace), workspaceId);
-
-        return ServiceResult.Success();
-    }
-
-    public async Task<ServiceResult> RemoveMemberAsync(int workspaceId, int userId)
-    {
-        await EnsureWorkspaceAdminAsync(workspaceId);
-
-        var member = await FindMemberAsync(workspaceId, userId);
-
-        if (member is null)
-            return ServiceResult.Failure("Member not found.");
-
-        if (member.Role == WorkspaceRole.Owner)
-            return ServiceResult.Failure("The owner cannot be removed.");
-
-        Members.Delete(member);
-        await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync("WorkspaceMemberRemoved", nameof(Workspace), workspaceId);
-
-        return ServiceResult.Success();
-    }
-
-    private int RequireUser()
-    {
-        return _currentUser.UserId
-            ?? throw new UnauthorizedOperationException("You must be signed in.");
-    }
-
-    private async Task<WorkspaceMember?> FindMemberAsync(int workspaceId, int userId)
-    {
-        var allMembers = await Members.GetAllAsync();
-
-        return allMembers.FirstOrDefault(m =>
-            m.WorkspaceId == workspaceId &&
-            m.UserId == userId);
-    }
-
-    private async Task EnsureMemberAsync(int workspaceId)
-    {
-        var member = await FindMemberAsync(workspaceId, RequireUser());
-
-        if (member is null)
-            throw new UnauthorizedOperationException("You are not a member of this workspace.");
-    }
-
-    private async Task EnsureWorkspaceAdminAsync(int workspaceId)
-    {
-        var member = await FindMemberAsync(workspaceId, RequireUser());
-
-        if (member is null ||
-            member.Role is not (WorkspaceRole.Owner or WorkspaceRole.Admin))
-        {
-            throw new UnauthorizedOperationException(
-                "Only a workspace Owner or Admin can do this.");
-        }
-    }
-
-    private async Task<WorkspaceResponseDto> MapAsync(Workspace workspace)
-    {
-        var allMembers = await Members.GetAllAsync();
-
-        var membersCount = allMembers.Count(m => m.WorkspaceId == workspace.Id);
-
-        var allProjects = await _uow.Repository<Project>().GetAllAsync();
-
-        var projectsCount = allProjects.Count(p => p.WorkspaceId == workspace.Id);
-
-        return WorkspaceMapper.ToDto(workspace, membersCount, projectsCount);
-    }
+    private async Task<WorkspaceResponseDto> ToResponseAsync(Workspace workspace) =>
+        WorkspaceMapper.ToDto(workspace, await _users.NamesAsync(workspace.Members.Select(m => m.UserId)));
 }

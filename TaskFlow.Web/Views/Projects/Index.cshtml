@@ -1,0 +1,52 @@
+@model ProjectsIndexVM
+@{
+    ViewData["Title"] = "Projects";
+}
+<div class="pg-head">
+    <div><h1 class="pg-title">Projects</h1><p class="pg-sub">Every project has its own board, tasks, timesheet and analytics.</p></div>
+    <div class="d-flex gap-2">
+        <a asp-action="Index" asp-route-archived="@(!Model.ShowArchived)" class="btn btn-outline-secondary">
+            <i class="fa-solid fa-box-archive me-2"></i>@(Model.ShowArchived ? "Hide archived" : "Show archived")
+        </a>
+        <a asp-action="Create" class="btn btn-primary"><i class="fa-solid fa-plus me-2"></i>New Project</a>
+    </div>
+</div>
+
+@if (!Model.Workspaces.Any())
+{
+    <div class="empty-state"><i class="fa-solid fa-layer-group"></i><p>Projects live inside a workspace. Create your first workspace.</p><a asp-controller="Workspaces" asp-action="Create" class="btn btn-primary btn-sm">Create workspace</a></div>
+}
+else if (!Model.Items.Any())
+{
+    <div class="empty-state"><i class="fa-solid fa-folder-plus"></i><p>No projects yet.</p><a asp-action="Create" class="btn btn-primary btn-sm">Create a project</a></div>
+}
+else
+{
+    foreach (var group in Model.Items.GroupBy(i => i.Workspace))
+    {
+        <h6 class="group-title"><i class="fa-solid fa-layer-group me-2"></i>@group.Key.Name</h6>
+        <div class="row g-3 mb-4">
+            @foreach (var p in group)
+            {
+                <div class="col-md-6 col-xl-4">
+                    <div class="tf-card h-100 @(p.Project.IsArchived ? "is-archived" : "")">
+                        <div class="d-flex align-items-center gap-2 mb-1">
+                            <span class="key-badge">@p.Project.Key</span>
+                            <h6 class="mb-0 text-truncate">@p.Project.Name</h6>
+                            @if (p.Project.IsArchived) { <span class="chip ms-auto">Archived</span> }
+                        </div>
+                        <p class="text-muted small mb-3">@(string.IsNullOrWhiteSpace(p.Project.Description) ? "No description" : p.Project.Description)</p>
+                        <div class="d-flex justify-content-between small mb-1"><span>@p.Done / @p.Total tasks done</span><b>@p.Percent%</b></div>
+                        <div class="progress progress-thin mb-3"><div class="progress-bar" style="width:@(p.Percent)%"></div></div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <a asp-controller="Board" asp-action="Kanban" asp-route-id="@p.Project.Id" class="btn btn-sm btn-primary">Board</a>
+                            <a asp-controller="Analytics" asp-action="Project" asp-route-id="@p.Project.Id" class="btn btn-sm btn-outline-primary">Analytics</a>
+                            <a asp-controller="Gantt" asp-action="Index" asp-route-id="@p.Project.Id" class="btn btn-sm btn-outline-secondary">Gantt</a>
+                            <a asp-action="Settings" asp-route-id="@p.Project.Id" class="btn btn-sm btn-outline-secondary">Settings</a>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}

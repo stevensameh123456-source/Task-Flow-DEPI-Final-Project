@@ -1,0 +1,7 @@
+@{
+    ViewData["Title"] = "System Settings";
+    var settings = (Dictionary<string, string>)ViewBag.Settings;
+    var allow = !settings.TryGetValue("AllowRegistrations", out var value) || bool.TryParse(value, out var parsed) && parsed;
+}
+<div class="pg-head"><div><h1 class="pg-title">System Settings</h1><p class="pg-sub">Persistent platform-wide configuration.</p></div><a asp-action="Index" class="btn btn-outline-secondary">Back to Admin</a></div>
+<form asp-action="SaveSettings" method="post" class="tf-card" style="max-width:760px"><div class="form-check form-switch mb-4"><input class="form-check-input" type="checkbox" name="allowRegistrations" value="true" id="allowRegistrations" checked="@allow"/><label class="form-check-label fw-semibold" for="allowRegistrations">Allow new user registrations</label><div class="form-text">When disabled, visitors cannot create new accounts. Existing users can still sign in.</div></div><button class="btn btn-primary">Save settings</button></form>

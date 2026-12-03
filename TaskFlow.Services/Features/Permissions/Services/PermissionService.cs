@@ -1,5 +1,4 @@
-﻿// Features/Permissions/Services/PermissionService.cs
-using Microsoft.AspNetCore.Identity;
+using TaskFlow.Data;
 using TaskFlow.Data.Entities;
 using TaskFlow.Services.Common.Exceptions;
 using TaskFlow.Services.Features.Permissions.DTOs;
@@ -10,53 +9,68 @@ namespace TaskFlow.Services.Features.Permissions.Services;
 
 public class PermissionService : IPermissionService
 {
-    private readonly UserManager<ApplicationUser> _users;
-
-    public PermissionService(UserManager<ApplicationUser> users) => _users = users;
-
-    public async Task<IReadOnlyList<string>> GetRolesAsync(int userId)
+    private static readonly IReadOnlyList<JobRoleDto> JobRoles = new List<JobRoleDto>
     {
-        var user = await _users.FindByIdAsync(userId.ToString());
-        if (user is null) return Array.Empty<string>();
-        return (await _users.GetRolesAsync(user)).ToList();
+        new() { Role = JobRole.Employee, Name = "Employee", Description = "Does the work and submits it for review." },
+        new() { Role = JobRole.TeamLeader, Name = "Team Leader", Description = "Follows the team and reviews the work of the employees." },
+        new() { Role = JobRole.ProjectManager, Name = "Project Manager", Description = "Manages projects and coordinates delivery." },
+        new() { Role = JobRole.CEO, Name = "CEO", Description = "Sees the whole company and oversees operations." },
+        new() { Role = JobRole.HR, Name = "HR", Description = "Manages employees, leave and performance." }
+    };
+
+    private readonly IUnitOfWork _uow;
+    private readonly IUserDirectory _users;
+
+    public PermissionService(IUnitOfWork uow, IUserDirectory users)
+    {
+        _uow = uow;
+        _users = users;
     }
 
-    public async Task<IReadOnlyList<JobRoleDto>> GetJobRolesAsync(int userId)
-        => (await GetRolesAsync(userId)).Select(r => new JobRoleDto(userId, r)).ToList();
-
-    public async Task<bool> HasRoleAsync(int userId, string role)
+    public async Task<WorkspaceMember> RequireMemberAsync(int workspaceId, string userId)
     {
-        var user = await _users.FindByIdAsync(userId.ToString());
-        return user is not null && await _users.IsInRoleAsync(user, role);
+        var workspace = await _uow.Workspaces.GetWithMembersAsync(workspaceId)
+                        ?? throw new NotFoundException("Workspace not found.");
+        return workspace.Members.FirstOrDefault(m => m.UserId == userId)
+               ?? throw new UnauthorizedOperationException("You are not a member of this workspace.");
     }
 
-    public async Task<bool> HasPermissionAsync(int userId, string permission)
-        => RolePermissionMatrix.HasPermission(await GetRolesAsync(userId), permission);
-
-    public async Task<PermissionResultDto> CheckAsync(int userId, string permission)
+    public async Task<WorkspaceMember> RequireAsync(int workspaceId, string userId, Permission permission)
     {
-        var allowed = await HasPermissionAsync(userId, permission);
-        return new PermissionResultDto(allowed, allowed ? null : $"Missing permission '{permission}'.");
+        var member = await RequireMemberAsync(workspaceId, userId);
+        if (!RolePermissionMatrix.Has(member.Role, permission))
+            throw new UnauthorizedOperationException($"Your role ({member.Role}) is not allowed to do this ({permission}).");
+        return member;
     }
 
-    public async Task EnsureRoleAsync(int userId, string role)
+    public async Task<bool> HasAsync(int workspaceId, string userId, Permission permission) =>
+        (await CheckAsync(workspaceId, userId, permission)).Allowed;
+
+    public async Task<PermissionResultDto> CheckAsync(int workspaceId, string userId, Permission permission)
     {
-        if (!await HasRoleAsync(userId, role))
-            throw new UnauthorizedOperationException($"This action requires the '{role}' role.");
+        var workspace = await _uow.Workspaces.GetWithMembersAsync(workspaceId);
+        var member = workspace?.Members.FirstOrDefault(m => m.UserId == userId);
+        if (member == null)
+            return new PermissionResultDto { Allowed = false, Reason = workspace == null ? "Workspace not found." : "You are not a member of this workspace." };
+
+        var allowed = RolePermissionMatrix.Has(member.Role, permission);
+        return new PermissionResultDto
+        {
+            Allowed = allowed, Role = member.Role,
+            Reason = allowed ? null : $"Your role ({member.Role}) is not allowed to do this ({permission})."
+        };
     }
 
-    public async Task EnsurePermissionAsync(int userId, string permission)
+    public async Task<JobRole> GetJobRoleAsync(string userId) =>
+        (await _users.FindByIdAsync(userId) ?? throw new NotFoundException("User not found.")).JobRole;
+
+    public async Task<JobRole> RequireJobRoleAsync(string userId, params JobRole[] roles)
     {
-        if (!await HasPermissionAsync(userId, permission))
-            throw new UnauthorizedOperationException($"You do not have the permission '{permission}'.");
+        var role = await GetJobRoleAsync(userId);
+        if (!roles.Contains(role))
+            throw new UnauthorizedOperationException("This action is for: " + string.Join(", ", roles) + ".");
+        return role;
     }
 
-    public Task<bool> CanCreateTaskAsync(int userId)
-        => HasPermissionAsync(userId, AppPermissions.CreateTasks);
-
-    public Task<bool> CanManageProjectAsync(int userId)
-        => HasPermissionAsync(userId, AppPermissions.ManageProjects);
-
-    public Task<bool> CanReviewTaskAsync(int userId)
-        => HasPermissionAsync(userId, AppPermissions.ReviewTasks);
+    public IReadOnlyList<JobRoleDto> GetJobRoles() => JobRoles;
 }

@@ -1,0 +1,10 @@
+@{
+ ViewData["Title"] = "Team Performance";
+ var rows = (IEnumerable<dynamic>)ViewBag.Rows;
+}
+<div class="pg-head"><div><div class="crumbs"><a asp-action="Index">HR</a> <i class="fa-solid fa-chevron-right"></i> Performance</div><h1 class="pg-title">Team performance</h1><p class="pg-sub">A workload snapshot based on assigned tasks and tracked time.</p></div><a asp-action="TimeReports" class="btn btn-outline-primary"><i class="fa-regular fa-clock me-2"></i>Time reports</a></div>
+<div class="tf-card p-0 table-responsive"><table class="table tf-table align-middle mb-0"><thead><tr><th>Employee</th><th>Assigned</th><th>Completed</th><th>Overdue</th><th>Completion</th><th>Logged time</th></tr></thead><tbody>
+@foreach (var r in rows) { var pct = r.Total == 0 ? 0 : (int)Math.Round((double)r.Done * 100 / r.Total); <tr><td><strong>@r.User.FullName</strong><small class="d-block text-muted">@r.User.Email</small></td><td>@r.Total</td><td><span class="text-success fw-semibold">@r.Done</span></td><td><span class="@(r.Overdue > 0 ? "text-danger fw-semibold" : "")">@r.Overdue</span></td><td style="min-width:150px"><div class="d-flex justify-content-between small mb-1"><span>@pct%</span></div><div class="progress" style="height:7px"><div class="progress-bar" role="progressbar" style="width:@pct%" aria-valuenow="@pct" aria-valuemin="0" aria-valuemax="100"></div></div></td><td>@TimeSpan.FromMinutes((double)r.Minutes).ToString(@"h'h 'm'm'")</td></tr> }
+@if (!rows.Any()) { <tr><td colspan="6" class="text-center text-muted py-4">No employee activity to report yet.</td></tr> }
+</tbody></table></div>
+<div class="alert alert-warning small mt-3"><i class="fa-solid fa-scale-balanced me-1"></i>Use this report as an operational overview only. It does not measure task complexity, quality or individual circumstances.</div>

@@ -1,484 +1,142 @@
-﻿@{
-    ViewData["Title"] = "Kanban Board";
+@model BoardVM
+@{
+    ViewData["Title"] = Model.Project.Name + " - Board";
+    var assignable = Model.Workspace.Members.Where(m => m.Role >= WorkspaceRole.Member).OrderBy(m => m.FullName).ToList();
 }
 
 @section Styles {
-    <link rel="stylesheet"
-          href="~/css/Kanban.css"
-          asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/Kanban.css" asp-append-version="true" />
 }
 
-<div class="kanban-page">
+<div class="kanban-page" id="kanbanPage" data-project-id="@Model.Project.Id" data-me="@Model.MyId">
+    @Html.AntiForgeryToken()
 
-    <!-- Page Header -->
     <div class="kanban-header">
-
         <div class="kanban-header-content">
             <div class="kanban-breadcrumb">
-                <span>Workspace</span>
+                <a asp-controller="Workspaces" asp-action="Details" asp-route-id="@Model.Workspace.Id">@Model.Workspace.Name</a>
                 <i class="fa-solid fa-chevron-right"></i>
-                <span>Tasks</span>
+                <span>Board</span>
             </div>
-
-            <h1 class="kanban-title">Kanban Board</h1>
-
-            <p class="kanban-subtitle">
-                Organize your work and track your team's progress.
-            </p>
+            <h1 class="kanban-title">
+                <span class="key-badge me-2">@Model.Project.Key</span>@Model.Project.Name
+                @if (Model.Project.IsArchived) { <span class="chip ms-2">Archived · read-only</span> }
+            </h1>
+            <p class="kanban-subtitle">@(string.IsNullOrWhiteSpace(Model.Project.Description) ? "Organize your work and track your team's progress." : Model.Project.Description)</p>
         </div>
 
         <div class="kanban-header-actions">
-            <button type="button" class="kanban-btn">
-                <i class="fa-solid fa-filter"></i>
-                Filter
-            </button>
-
-            <button type="button" class="kanban-btn kanban-btn-primary" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                <i class="fa-solid fa-plus"></i>
-                Add New Task
-            </button>
+            @if (Model.AllProjects.Count > 1)
+            {
+                <div class="dropdown">
+                    <button class="kanban-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="fa-solid fa-repeat"></i> Switch project</button>
+                    <ul class="dropdown-menu dropdown-menu-end tf-dropdown">
+                        @foreach (var p in Model.AllProjects)
+                        {
+                            <li><a class="dropdown-item @(p.Project.Id == Model.Project.Id ? "active" : "")" asp-action="Kanban" asp-route-id="@p.Project.Id"><b>@p.Project.Key</b> · @p.Project.Name</a></li>
+                        }
+                    </ul>
+                </div>
+            }
+            <button type="button" class="kanban-btn" id="undoBtn" title="@(Model.UndoText ?? "Nothing to undo")" disabled="@(!Model.CanUndo)"><i class="fa-solid fa-rotate-left"></i> Undo</button>
+            <button type="button" class="kanban-btn" id="redoBtn" title="@(Model.RedoText ?? "Nothing to redo")" disabled="@(!Model.CanRedo)"><i class="fa-solid fa-rotate-right"></i> Redo</button>
+            <a class="kanban-btn" asp-controller="Gantt" asp-action="Index" asp-route-id="@Model.Project.Id"><i class="fa-solid fa-chart-gantt"></i> Gantt</a>
+            <a class="kanban-btn" asp-controller="TaskTemplates" asp-action="Index" asp-route-projectId="@Model.Project.Id"><i class="fa-solid fa-copy"></i> Templates</a>
+            <a class="kanban-btn" asp-controller="Projects" asp-action="Settings" asp-route-id="@Model.Project.Id"><i class="fa-solid fa-gear"></i> Settings</a>
+            @if (Model.CanCreate)
+            {
+                <button type="button" class="kanban-btn kanban-btn-primary" data-bs-toggle="modal" data-bs-target="#addTaskModal"><i class="fa-solid fa-plus"></i> Add New Task</button>
+            }
         </div>
-
     </div>
 
-
-    <!-- Board Toolbar -->
     <div class="kanban-toolbar">
-
-        <div class="kanban-toolbar-left">
+        <div class="kanban-toolbar-left d-flex gap-2 flex-wrap">
             <div class="kanban-search">
                 <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="search"
-                       id="kanbanSearch"
-                       placeholder="Search tasks..." />
+                <input type="search" id="kanbanSearch" placeholder="Filter tasks on this board..." />
             </div>
+            <select id="kanbanAssignee" class="kanban-filter" aria-label="Filter by assignee">
+                <option value="">All tasks</option>
+                <option value="me">Assigned to me</option>
+                <option value="none">Unassigned</option>
+            </select>
         </div>
-
         <div class="kanban-toolbar-right">
-            <span class="kanban-subtitle">
-                <i class="fa-solid fa-grip-vertical"></i>
-                Drag tasks between columns
-            </span>
-        </div>
-
-    </div>
-
-
-    <!-- Kanban Board -->
-    <div class="kanban-board" id="kanbanBoard">
-
-        <!-- TO DO -->
-        <section class="kanban-column" id="toDo" data-column="todo">
-
-            <div class="kanban-column-header">
-                <h3 class="kanban-column-title">
-                    <span class="kanban-status-dot status-todo"></span>
-                    To Do
-                    <span class="kanban-column-count">2</span>
-                </h3>
-
-                <button class="kanban-column-menu" type="button">
-                    <i class="fa-solid fa-ellipsis"></i>
-                </button>
-            </div>
-
-            <div class="kanban-tasks">
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="1">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-design">
-                            Design
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Create landing page design
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Design a modern and responsive landing page for TaskFlow.
-                    </p>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-high">
-                            <i class="fa-solid fa-flag"></i>
-                            High
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-regular fa-calendar"></i>
-                                Nov 05
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="2">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-research">
-                            Research
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Analyze user requirements
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Collect and organize the main project requirements.
-                    </p>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-medium">
-                            <i class="fa-solid fa-flag"></i>
-                            Medium
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-regular fa-calendar"></i>
-                                Nov 08
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-            </div>
-
-            <button type="button" class="kanban-add-task" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                <i class="fa-solid fa-plus"></i>
-                Add Task
-            </button>
-
-        </section>
-
-
-        <!-- IN PROGRESS -->
-        <section class="kanban-column" id="progress" data-column="progress">
-
-            <div class="kanban-column-header">
-                <h3 class="kanban-column-title">
-                    <span class="kanban-status-dot status-progress"></span>
-                    In Progress
-                    <span class="kanban-column-count">2</span>
-                </h3>
-
-                <button class="kanban-column-menu" type="button">
-                    <i class="fa-solid fa-ellipsis"></i>
-                </button>
-            </div>
-
-            <div class="kanban-tasks">
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="3">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-development">
-                            Development
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Build authentication system
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Implement login and registration functionality.
-                    </p>
-
-                    <div class="kanban-progress">
-                        <div class="kanban-progress-info">
-                            <span>Progress</span>
-                            <span>65%</span>
-                        </div>
-
-                        <div class="kanban-progress-track">
-                            <div class="kanban-progress-fill"
-                                 style="width: 65%"></div>
-                        </div>
-                    </div>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-high">
-                            <i class="fa-solid fa-flag"></i>
-                            High
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-regular fa-calendar"></i>
-                                Nov 10
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="4">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-design">
-                            Design
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Create dashboard UI
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Build the main dashboard interface and its components.
-                    </p>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-medium">
-                            <i class="fa-solid fa-flag"></i>
-                            Medium
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-regular fa-calendar"></i>
-                                Nov 12
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-            </div>
-
-            <button type="button" class="kanban-add-task" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                <i class="fa-solid fa-plus"></i>
-                Add Task
-            </button>
-
-        </section>
-
-
-        <!-- REVIEW -->
-        <section class="kanban-column" id="review" data-column="review">
-
-            <div class="kanban-column-header">
-                <h3 class="kanban-column-title">
-                    <span class="kanban-status-dot status-review"></span>
-                    Review
-                    <span class="kanban-column-count">1</span>
-                </h3>
-
-                <button class="kanban-column-menu" type="button">
-                    <i class="fa-solid fa-ellipsis"></i>
-                </button>
-            </div>
-
-            <div class="kanban-tasks">
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="5">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-development">
-                            Development
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Implement task management
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Review the task creation and update functionality.
-                    </p>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-medium">
-                            <i class="fa-solid fa-flag"></i>
-                            Medium
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-regular fa-calendar"></i>
-                                Nov 14
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-            </div>
-
-            <button type="button" class="kanban-add-task" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                <i class="fa-solid fa-plus"></i>
-                Add Task
-            </button>
-
-        </section>
-
-
-        <!-- DONE -->
-        <section class="kanban-column" id="done" data-column="done">
-
-            <div class="kanban-column-header">
-                <h3 class="kanban-column-title">
-                    <span class="kanban-status-dot status-done"></span>
-                    Done
-                    <span class="kanban-column-count">1</span>
-                </h3>
-
-                <button class="kanban-column-menu" type="button">
-                    <i class="fa-solid fa-ellipsis"></i>
-                </button>
-            </div>
-
-            <div class="kanban-tasks">
-
-                <article class="kanban-card"
-                         draggable="true"
-                         data-task-id="6">
-
-                    <div class="kanban-card-top">
-                        <span class="kanban-card-category category-marketing">
-                            Marketing
-                        </span>
-
-                        <button class="kanban-card-menu" type="button">
-                            <i class="fa-solid fa-ellipsis"></i>
-                        </button>
-                    </div>
-
-                    <h4 class="kanban-card-title kanban-card-title-text">
-                        Prepare project documentation
-                    </h4>
-
-                    <p class="kanban-card-description kanban-card-desc-text">
-                        Complete the initial project documentation.
-                    </p>
-
-                    <div class="kanban-card-footer">
-                        <span class="kanban-priority priority-low">
-                            <i class="fa-solid fa-flag"></i>
-                            Low
-                        </span>
-
-                        <div class="kanban-card-meta">
-                            <span class="kanban-meta-item">
-                                <i class="fa-solid fa-check-circle"></i>
-                                Completed
-                            </span>
-                        </div>
-                    </div>
-
-                </article>
-
-            </div>
-
-            <button type="button" class="kanban-add-task" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                <i class="fa-solid fa-plus"></i>
-                Add Task
-            </button>
-
-        </section>
-
-    </div>
-
-    <!-- Modal إضافة مهمة جديدة مع تحديد الحالة (Status) -->
-    <div class="modal fade" id="addTaskModal" tabindex="-1" aria-labelledby="addTaskModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow-lg" style="background-color: var(--kanban-surface); color: var(--kanban-text); border-radius: 16px;">
-                <div class="modal-header border-bottom border-secondary-subtle px-4 py-3">
-                    <h5 class="modal-title fw-bold" id="addTaskModalLabel">
-                        <i class="fa-solid fa-circle-plus text-primary me-2"></i>Add New Task
-                    </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <form id="addTaskForm">
-                        <div class="mb-3">
-                            <label for="taskTitle" class="form-label fw-semibold small">Task Title</label>
-                            <input type="text" class="form-control bg-transparent text-body border-secondary-subtle" id="taskTitle" required placeholder="e.g., Update user dashboard UI...">
-                        </div>
-                        <div class="mb-3">
-                            <label for="taskDesc" class="form-label fw-semibold small">Description</label>
-                            <textarea class="form-control bg-transparent text-body border-secondary-subtle" id="taskDesc" rows="3" placeholder="Provide a brief description of the task..."></textarea>
-                        </div>
-                        <div class="row">
-                            <div class="col-md-4 mb-3">
-                                <label for="taskStatus" class="form-label fw-semibold small">Status</label>
-                                <select class="form-select bg-transparent text-body border-secondary-subtle" id="taskStatus">
-                                    <option value="toDo" selected>To Do</option>
-                                    <option value="progress">In Progress</option>
-                                    <option value="review">Review</option>
-                                    <option value="done">Done</option>
-                                </select>
-                            </div>
-                            <div class="col-md-4 mb-3">
-                                <label for="taskCategory" class="form-label fw-semibold small">Category</label>
-                                <select class="form-select bg-transparent text-body border-secondary-subtle" id="taskCategory">
-                                    <option value="Development" selected>Development</option>
-                                    <option value="Design">Design</option>
-                                    <option value="Research">Research</option>
-                                    <option value="Marketing">Marketing</option>
-                                </select>
-                            </div>
-                            <div class="col-md-4 mb-3">
-                                <label for="taskPriority" class="form-label fw-semibold small">Priority</label>
-                                <select class="form-select bg-transparent text-body border-secondary-subtle" id="taskPriority">
-                                    <option value="Low">Low</option>
-                                    <option value="Medium" selected>Medium</option>
-                                    <option value="High">High</option>
-                                </select>
-                            </div>
-                        </div>
-                    </form>
-                </div>
-                <div class="modal-footer border-top border-secondary-subtle px-4 py-3">
-                    <button type="button" class="kanban-btn" data-bs-dismiss="modal">Cancel</button>
-                    <button type="button" class="kanban-btn kanban-btn-primary" id="saveTaskBtn">Save Task</button>
-                </div>
-            </div>
+            <span class="kanban-subtitle"><i class="fa-solid fa-grip-vertical"></i> Drag a task to the next column (or use its ⋯ menu)</span>
+            <span class="live-dot" id="liveDot" title="Real-time updates"><i class="fa-solid fa-circle"></i> Live</span>
         </div>
     </div>
 
+    <div id="lanesHost">
+        @await Html.PartialAsync("_Lanes", Model)
+    </div>
 </div>
 
+@if (Model.CanCreate)
+{
+    <div class="modal fade" id="addTaskModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <form class="modal-content tf-modal" asp-action="CreateTask" method="post">
+                <input type="hidden" name="projectId" value="@Model.Project.Id" />
+                <div class="modal-header"><h5 class="modal-title">Add a new task</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+                <div class="modal-body">
+                    <div class="mb-3"><label class="form-label">Title</label><input name="Title" class="form-control" maxlength="150" required /></div>
+                    <div class="mb-3"><label class="form-label">Description <span class="text-muted">(optional)</span></label><textarea name="Description" class="form-control" rows="3" maxlength="2000"></textarea></div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label">Column</label>
+                            <select name="ColumnId" class="form-select">
+                                @foreach (var c in Model.Columns) { <option value="@c.Id">@c.Name</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Responsible team</label>
+                            <select name="TeamId" class="form-select" required>
+                                <option value="">Choose a team</option>
+                                @foreach (var team in Model.Teams) { <option value="@team.Id">@team.Name</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Assignee</label>
+                            <select name="AssigneeId" class="form-select">
+                                <option value="">Unassigned</option>
+                                @foreach (var m in assignable)
+                                {
+                                    var teamIds = Model.Teams.Where(team => team.Members.Any(member => member.UserId == m.UserId && !member.IsLead)).Select(team => team.Id);
+                                    <option value="@m.UserId" data-team-ids="@string.Join(",", teamIds)">@m.FullName</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6"><label class="form-label">Deadline</label><input type="date" name="DueDate" class="form-control" /></div>
+                        <div class="col-md-6"><label class="form-label">Estimate <span class="text-muted">(minutes)</span></label><input type="number" name="EstimatedMinutes" class="form-control" min="1" max="100000" placeholder="e.g. 120" /></div>
+                        <div class="col-md-6"><label class="form-label">Priority</label><select name="Priority" class="form-select"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option><option value="3">Critical</option></select></div>
+                        <div class="col-md-6"><label class="form-label">Swimlane</label><input name="Swimlane" class="form-control" maxlength="80" placeholder="e.g. Backend, Frontend, Bugs" /></div>
+                    </div>
+                </div>
+                <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary">Create task</button></div>
+            </form>
+        </div>
+    </div>
+}
+
 @section Scripts {
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
     <script src="~/js/Kanban.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            const team = document.querySelector('#addTaskModal select[name="TeamId"]');
+            const assignee = document.querySelector('#addTaskModal select[name="AssigneeId"]');
+            if (!team || !assignee) return;
+            function filterAssignees() {
+                Array.from(assignee.options).forEach(function (option) {
+                    if (!option.value) { option.hidden = false; return; }
+                    const ids = (option.dataset.teamIds || '').split(',');
+                    option.hidden = !!team.value && ids.indexOf(team.value) === -1;
+                    if (option.selected && option.hidden) assignee.value = '';
+                });
+            }
+            team.addEventListener('change', filterAssignees);
+            filterAssignees();
+        })();
+    </script>
 }

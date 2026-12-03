@@ -1,4 +1,4 @@
-﻿/* =========================================
+/* =========================================
    TASKFLOW - KANBAN BOARD
    Professional Light / Dark Theme
 ========================================= */
@@ -745,3 +745,34 @@
 .kanban-tasks {
     transition: background 0.2s ease;
 }
+
+/* board additions */
+.kanban-column.drop-ok { outline: 2px dashed var(--tf-primary, #6c5ce7); outline-offset: -4px; }
+.kanban-card .card-link { color: inherit; text-decoration: none; }
+.kanban-card .card-link:hover { text-decoration: underline; }
+.kanban-breadcrumb a { color: inherit; text-decoration: none; }
+.kanban-card-menu { cursor: pointer; }
+
+
+/* TaskFlow board refresh: brighter status accents and clearer ownership/progress */
+.kanban-column:nth-child(1){border-top:4px solid #8b91a7}
+.kanban-column:nth-child(2){border-top:4px solid #f0a52b}
+.kanban-column:nth-child(3){border-top:4px solid #4298ed}
+.kanban-column:nth-child(4){border-top:4px solid #20b981}
+.kanban-card{box-shadow:0 7px 20px rgba(31,31,66,.055)}
+.kanban-card:hover{box-shadow:0 12px 26px rgba(76,65,160,.13)}
+.kanban-progress{padding:10px 11px;border-radius:10px;background:var(--kanban-bg);border:1px solid var(--kanban-border)}
+.kanban-progress-info strong{color:var(--kanban-primary);font-size:12px}
+.kanban-progress-track{height:7px}
+.kanban-progress-fill{background:linear-gradient(90deg,#22c1c3,#6366f1,#a855f7)}
+.kanban-progress-note{display:block;margin-top:6px;color:var(--kanban-muted);font-size:10px}
+.kanban-assignee-name{font-size:10px;font-weight:700;color:var(--kanban-text);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kanban-card:nth-child(4n+1){--card-accent:#8b5cf6}
+.kanban-card:nth-child(4n+2){--card-accent:#0ea5e9}
+.kanban-card:nth-child(4n+3){--card-accent:#e59b28}
+.kanban-card:nth-child(4n){--card-accent:#16a477}
+.kanban-card{border-left:3px solid var(--card-accent,#8b5cf6)}
+@media(max-width:767px){.kanban-board{grid-template-columns:repeat(4,minmax(270px,1fr))}.kanban-assignee-name{max-width:95px}}
+
+/* Priority chips added as a non-invasive enhancement. */
+.priority-low{background:#e2e8f0;color:#334155}.priority-medium{background:#dbeafe;color:#1d4ed8}.priority-high{background:#ffedd5;color:#c2410c}.priority-critical{background:#fee2e2;color:#b91c1c}

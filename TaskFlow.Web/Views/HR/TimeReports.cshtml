@@ -1,0 +1,10 @@
+@model IEnumerable<dynamic>
+@{
+ ViewData["Title"] = "Time Reports";
+}
+<div class="pg-head"><div><div class="crumbs"><a asp-action="Index">HR</a> <i class="fa-solid fa-chevron-right"></i> Time reports</div><h1 class="pg-title">Time reports</h1><p class="pg-sub">Review time entries recorded against tasks.</p></div><div class="tf-card py-2 px-3"><small class="text-muted d-block">Total shown</small><strong class="fs-5">@TimeSpan.FromMinutes((double)ViewBag.TotalMinutes).ToString(@"h'h 'm'm'")</strong></div></div>
+<form method="get" class="tf-card mb-3 d-flex gap-2"><input class="form-control" name="q" value="@ViewBag.Query" placeholder="Search employee, email or task..." /><button class="btn btn-primary">Search</button></form>
+<div class="tf-card p-0 table-responsive"><table class="table tf-table align-middle mb-0"><thead><tr><th>Employee</th><th>Task</th><th>Started</th><th>Duration</th><th>Note</th></tr></thead><tbody>
+@foreach (var e in Model) { <tr><td><strong>@e.Employee</strong><small class="d-block text-muted">@e.Email</small></td><td>@e.TaskTitle</td><td>@e.StartedAt.ToLocalTime().ToString("dd MMM yyyy, HH:mm")</td><td>@TimeSpan.FromMinutes((double)e.Minutes).ToString(@"h'h 'm'm'")</td><td>@(string.IsNullOrWhiteSpace((string?)e.Note) ? "—" : e.Note)</td></tr> }
+@if (!Model.Any()) { <tr><td colspan="5" class="text-center text-muted py-4">No time entries found.</td></tr> }
+</tbody></table></div>

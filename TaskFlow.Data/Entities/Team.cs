@@ -1,35 +1,18 @@
-﻿
-using System.ComponentModel.DataAnnotations;
+namespace TaskFlow.Data.Entities;
 
-namespace TaskFlow.Data.Entities
+public class Team
 {
-    public class Team
-    {
-        public int Id { get; set; }
+    public int Id { get; set; }
+    public int WorkspaceId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public List<TeamMember> Members { get; set; } = new();
+}
 
-        [Required]
-        [StringLength(100, MinimumLength = 2)]
-        public string Name { get; set; } = string.Empty;
-
-        [StringLength(500)]
-        public string? Description { get; set; }
-
-        // Required Project Relationship
-        [Required]
-        public int ProjectId { get; set; }
-
-        public Project Project { get; set; } = null!;
-
-        // Team Leader Relationship
-        [Required]
-        public int LeaderId { get; set; }
-
-        public ApplicationUser Leader { get; set; } = null!;
-
-        // Team Employees
-        public ICollection<ApplicationUser> Employees { get; set; }
-            = new List<ApplicationUser>();
-
-        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    }
+public class TeamMember
+{
+    public int Id { get; set; }
+    public int TeamId { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public bool IsLead { get; set; }
 }
