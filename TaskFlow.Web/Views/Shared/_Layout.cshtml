@@ -1,50 +1,179 @@
-﻿<!DOCTYPE html>
-<html lang="en">
+@{
+    var ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+    var action = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
+    string Active(params string[] controllers) => controllers.Any(c => ctrl.Equals(c, StringComparison.OrdinalIgnoreCase)) ? "active" : "";
+    var fullName = User.Identity?.IsAuthenticated == true ? User.FullName() : "Guest";
+}
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - TaskFlow.Web</title>
-    <script type="importmap"></script>
+    <title>@ViewData["Title"] - TaskFlow</title>
+
+    <script>
+        try {
+            document.documentElement.setAttribute('data-bs-theme',
+                localStorage.getItem('tf-theme') === 'dark' ? 'dark' : 'light');
+        } catch (e) { }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
-    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/TaskFlow.Web.styles.css" asp-append-version="true" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+    <link rel="stylesheet" href="~/css/layout.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
 </head>
-<body>
-    <header>
-        <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
-            <div class="container-fluid">
-                <a class="navbar-brand" asp-area="" asp-controller="Home" asp-action="Index">TaskFlow.Web</a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                        aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
+<body class="tf-app">
+    <a class="tf-skip-link" href="#mainContent">Skip to main content</a>
+
+    <!-- Sidebar -->
+    <aside class="tf-sidebar" id="tfSidebar">
+        <a class="tf-sidebar-brand" asp-controller="Home" asp-action="Index">
+            <span class="tf-logo-sm"><i class="fa-solid fa-check-double"></i></span>
+            <span>Task<b>Flow</b></span>
+        </a>
+
+        <nav class="tf-nav" aria-label="Main navigation">
+            <span class="tf-nav-label">Main</span>
+            <a class="tf-nav-link @Active("Home")" asp-controller="Home" asp-action="Index"><i class="fa-solid fa-house"></i> Dashboard</a>
+            <a class="tf-nav-link @Active("Workspaces", "Invitations")" asp-controller="Workspaces" asp-action="Index"><i class="fa-solid fa-layer-group"></i> Workspaces</a>
+            <a class="tf-nav-link @Active("Projects")" asp-controller="Projects" asp-action="Index"><i class="fa-solid fa-folder-open"></i> Projects</a>
+            <a class="tf-nav-link @Active("Board", "Tasks")" asp-controller="Board" asp-action="Kanban"><i class="fa-solid fa-table-columns"></i> Kanban Board</a>
+            <a class="tf-nav-link @Active("Teams")" asp-controller="Teams" asp-action="Index"><i class="fa-solid fa-users"></i> Teams</a>
+
+            @if (User.IsInRole("HR") || User.IsInRole("SuperAdmin"))
+            {
+                <span class="tf-nav-label">People</span>
+                <a class="tf-nav-link @Active("HR")" asp-controller="HR" asp-action="Index"><i class="fa-solid fa-user-group"></i> HR Workspace</a>
+            }
+
+            <span class="tf-nav-label">Insights</span>
+            <a class="tf-nav-link @Active("Time")" asp-controller="Time" asp-action="Index"><i class="fa-regular fa-clock"></i> Time Tracking</a>
+            <a class="tf-nav-link @Active("Analytics")" asp-controller="Analytics" asp-action="Index"><i class="fa-solid fa-chart-line"></i> Analytics</a>
+            <a class="tf-nav-link @Active("Activity")" asp-controller="Activity" asp-action="Index"><i class="fa-solid fa-clock-rotate-left"></i> Activity Log</a>
+            <a class="tf-nav-link @Active("SavedFilters")" asp-controller="SavedFilters" asp-action="Index"><i class="fa-solid fa-filter"></i> Saved Filters</a>
+
+            @if (User.IsInRole("SuperAdmin"))
+            {
+                <span class="tf-nav-label">System</span>
+                <a class="tf-nav-link @Active("Admin")" asp-controller="Admin" asp-action="Index"><i class="fa-solid fa-shield-halved"></i> Admin Panel</a>
+            }
+
+            <span class="tf-nav-label">Account</span>
+            <a class="tf-nav-link @Active("Notifications")" asp-controller="Notifications" asp-action="Index"><i class="fa-regular fa-bell"></i> Notifications</a>
+            <a class="tf-nav-link @(ctrl == "Account" && action == "Profile" ? "active" : "")" asp-controller="Account" asp-action="Profile"><i class="fa-regular fa-user"></i> My Profile</a>
+        </nav>
+
+        <div class="tf-sidebar-footer">
+            <form asp-controller="Account" asp-action="Logout" method="post">
+                <button type="submit" class="tf-nav-link tf-nav-btn"><i class="fa-solid fa-arrow-right-from-bracket"></i> Sign out</button>
+            </form>
+        </div>
+    </aside>
+    <div class="tf-backdrop" id="tfBackdrop"></div>
+    <form id="notificationAntiforgery" class="d-none">@Html.AntiForgeryToken()</form>
+
+    <!-- Main -->
+    <div class="tf-main">
+        <header class="tf-topbar">
+            <button class="tf-icon-btn tf-menu-btn" id="tfMenuBtn" type="button" aria-label="Toggle menu"><i class="fa-solid fa-bars"></i></button>
+
+            <form class="tf-topbar-search" asp-controller="Tasks" asp-action="Search" method="get">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="search" name="q" placeholder="Search tasks..." aria-label="Search tasks" />
+            </form>
+
+            <div class="tf-topbar-actions">
+                @await Component.InvokeAsync("Timer")
+
+                <button class="tf-icon-btn" id="tfThemeBtn" type="button" title="Toggle theme" aria-label="Toggle theme">
+                    <i class="fa-solid fa-moon tf-moon"></i>
+                    <i class="fa-solid fa-sun tf-sun"></i>
                 </button>
-                <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
-                    <ul class="navbar-nav flex-grow-1">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
+
+                @await Component.InvokeAsync("Notifications")
+
+                <div class="dropdown">
+                    <button class="tf-user-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <img src="@UserExtensions.AvatarUrl(fullName)" alt="Profile" />
+                        <span class="tf-user-name">@fullName</span>
+                        <i class="fa-solid fa-chevron-down"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end tf-dropdown">
+                        <li class="px-3 py-2 small text-muted">@User.JobRoleName()</li>
+                        <li><a class="dropdown-item" asp-controller="Account" asp-action="Profile"><i class="fa-regular fa-user me-2"></i>My Profile</a></li>
+                        <li><hr class="dropdown-divider" /></li>
+                        <li>
+                            <form asp-controller="Account" asp-action="Logout" method="post">
+                                <button type="submit" class="dropdown-item"><i class="fa-solid fa-arrow-right-from-bracket me-2"></i>Sign out</button>
+                            </form>
                         </li>
                     </ul>
                 </div>
             </div>
-        </nav>
-    </header>
-    <div class="container">
-        <main role="main" class="pb-3">
+        </header>
+
+        <main id="mainContent" role="main" class="tf-content" tabindex="-1">
             @RenderBody()
         </main>
+
+        <footer class="tf-footer">&copy; 2026 TaskFlow. All rights reserved.</footer>
     </div>
 
-    <footer class="border-top footer text-muted">
-        <div class="container">
-            &copy; 2026 - TaskFlow.Web - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-        </div>
-    </footer>
+    <!-- Toast messages (TempData) -->
+    <div class="toast-container position-fixed top-0 end-0 p-3 tf-toasts">
+        @foreach (var (key, css, icon) in new[] { ("Success", "success", "fa-circle-check"), ("Info", "info", "fa-circle-info"), ("Error", "danger", "fa-circle-exclamation") })
+        {
+            if (TempData[key] is string message && !string.IsNullOrWhiteSpace(message))
+            {
+                <div class="toast tf-toast tf-toast-@css" role="alert" aria-live="assertive" aria-atomic="true" data-bs-delay="@(key == "Error" ? 9000 : 5500)">
+                    <div class="d-flex align-items-start gap-3 p-3">
+                        <i class="fa-solid @icon mt-1"></i>
+                        <div class="flex-grow-1">@message</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="modal fade" id="tfShortcutsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered"><div class="modal-content tf-modal">
+            <div class="modal-header"><h5 class="modal-title"><i class="fa-solid fa-keyboard me-2"></i>Keyboard shortcuts</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+            <div class="modal-body">
+                <div class="d-flex justify-content-between py-2 border-bottom"><span>Focus global search</span><kbd>/</kbd></div>
+                <div class="d-flex justify-content-between py-2 border-bottom"><span>Open new task dialog (when available)</span><kbd>N</kbd></div>
+                <div class="d-flex justify-content-between py-2"><span>Show this shortcuts guide</span><kbd>?</kbd></div>
+            </div>
+        </div></div>
+    </div>
+
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/layout.js" asp-append-version="true"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
+    <script src="~/js/notifications.js" asp-append-version="true"></script>
+    <script>
+        document.addEventListener('keydown', function (e) {
+            const target = e.target;
+            const typing = target && (target.matches('input, textarea, select') || target.isContentEditable);
+            if (e.key === '/' && !typing) {
+                e.preventDefault();
+                document.querySelector('.tf-topbar-search input')?.focus();
+            }
+            if (e.key.toLowerCase() === 'n' && !typing) {
+                const modal = document.getElementById('addTaskModal');
+                if (modal && window.bootstrap) { e.preventDefault(); bootstrap.Modal.getOrCreateInstance(modal).show(); }
+            }
+            if (e.key === '?' && !typing && window.bootstrap) {
+                e.preventDefault();
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('tfShortcutsModal')).show();
+            }
+        });
+    </script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

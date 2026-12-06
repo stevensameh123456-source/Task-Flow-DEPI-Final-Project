@@ -1,0 +1,72 @@
+@model ProjectCreateVM
+@{
+    ViewData["Title"] = "New project";
+    var templates = new[]
+    {
+        (ProjectTemplate.Basic, "Basic", "To Do · In Progress · Done"),
+        (ProjectTemplate.Agile, "Agile", "Backlog · To Do · In Progress · Review · Done"),
+        (ProjectTemplate.Scrum, "Scrum", "Product Backlog · Sprint Backlog · In Progress · Testing · Done")
+    };
+}
+<div class="pg-head"><div><h1 class="pg-title">New project</h1><p class="pg-sub">A board with the columns of the template is created for you. You can change the columns later.</p></div></div>
+
+<div class="tf-card form-card">
+    <form asp-action="Create" method="post">
+        <div asp-validation-summary="ModelOnly" class="alert alert-danger"></div>
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <label class="form-label">Workspace</label>
+                <select name="workspaceId" class="form-select">
+                    @foreach (var w in Model.Workspaces)
+                    {
+                        <option value="@w.Id" selected="@(w.Id == Model.WorkspaceId)">@w.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Key <span class="text-muted">(2-10 letters, e.g. WEB)</span></label>
+                <input name="Key" id="projectKey" class="form-control text-uppercase" maxlength="10" value="@Model.Input.Key" required />
+            </div>
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Project name</label>
+            <input name="Name" id="projectName" class="form-control" maxlength="150" value="@Model.Input.Name" required autofocus />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Description <span class="text-muted">(optional)</span></label>
+            <textarea name="Description" class="form-control" rows="3" maxlength="1000">@Model.Input.Description</textarea>
+        </div>
+        <label class="form-label">Template</label>
+        <div class="row g-3 mb-4">
+            @foreach (var (template, name, columns) in templates)
+            {
+                <div class="col-md-4">
+                    <label class="template-card">
+                        <input type="radio" name="Template" value="@((int)template)" @(Model.Input.Template == template ? "checked" : "") />
+                        <span><b>@name</b><small>@columns</small></span>
+                    </label>
+                </div>
+            }
+        </div>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Create project</button>
+            <a asp-action="Index" class="btn btn-outline-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            var name = document.getElementById('projectName'), key = document.getElementById('projectKey');
+            var touched = key.value.length > 0;
+            key.addEventListener('input', function () { touched = true; });
+            name.addEventListener('input', function () {
+                if (touched) return;
+                var words = name.value.trim().split(/\s+/).filter(Boolean);
+                var k = words.length > 1 ? words.map(function (w) { return w[0]; }).join('') : (words[0] || '').slice(0, 3);
+                key.value = k.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+            });
+        })();
+    </script>
+}

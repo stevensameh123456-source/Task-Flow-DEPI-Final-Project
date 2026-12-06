@@ -1,0 +1,12 @@
+@{
+    ViewData["Title"] = "Kanban Board";
+}
+<div class="empty-state big">
+    <i class="fa-solid fa-table-columns"></i>
+    <h2>No board yet</h2>
+    <p>A board belongs to a project. Create a workspace and a project, then come back here.</p>
+    <div class="d-flex gap-2 justify-content-center">
+        <a asp-controller="Workspaces" asp-action="Create" class="btn btn-outline-primary">New workspace</a>
+        <a asp-controller="Projects" asp-action="Create" class="btn btn-primary">New project</a>
+    </div>
+</div>

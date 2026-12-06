@@ -1,0 +1,37 @@
+@model NotificationBellVM
+<div class="dropdown">
+    <button class="tf-icon-btn" id="notificationBell" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications">
+        <i class="fa-regular fa-bell"></i>
+        @if (Model.Unread > 0)
+        {
+            <span class="tf-badge-count" data-unread-count="@Model.Unread">@(Model.Unread > 9 ? "9+" : Model.Unread.ToString())</span>
+        }
+    </button>
+    <div class="dropdown-menu dropdown-menu-end tf-dropdown p-0" id="notificationDropdownMenu" style="min-width:340px">
+        <div class="tf-dropdown-head d-flex justify-content-between align-items-center">
+            <span>Notifications</span>
+            @if (Model.Unread > 0)
+            {
+                <form asp-controller="Notifications" asp-action="MarkAllRead" method="post" class="m-0">
+                    <input type="hidden" name="returnUrl" value="@(Context.Request.Path + Context.Request.QueryString)" />
+                    <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none">Mark all read</button>
+                </form>
+            }
+        </div>
+        @if (!Model.Latest.Any())
+        {
+            <div class="p-4 text-center text-muted small">You have no notifications yet.</div>
+        }
+        @foreach (var n in Model.Latest)
+        {
+            <form asp-controller="Notifications" asp-action="Open" method="post" class="tf-notif-form">
+                <input type="hidden" name="id" value="@n.Id" />
+                <button type="submit" class="dropdown-item tf-notif @(n.IsRead ? "" : "unread")">
+                    <i class="fa-solid fa-circle-dot @(n.IsRead ? "text-muted" : "text-primary")"></i>
+                    <span><b>@n.Message</b><small>@n.CreatedAt.ToString("MMM dd, HH:mm") UTC</small></span>
+                </button>
+            </form>
+        }
+        <a class="dropdown-item text-center small py-2" asp-controller="Notifications" asp-action="Index">See all</a>
+    </div>
+</div>

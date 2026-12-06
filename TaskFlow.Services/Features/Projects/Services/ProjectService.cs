@@ -1,315 +1,103 @@
-﻿using FluentValidation;
+using FluentValidation;
+using TaskFlow.Data;
 using TaskFlow.Data.Entities;
-using TaskFlow.Data.Interfaces;
 using TaskFlow.Services.Common.Abstractions;
-using TaskFlow.Services.Common.Constants;
 using TaskFlow.Services.Common.Exceptions;
-using TaskFlow.Services.Common.Results;
+using TaskFlow.Services.Common.Validation;
 using TaskFlow.Services.Features.Permissions.Interfaces;
 using TaskFlow.Services.Features.Permissions.Policies;
 using TaskFlow.Services.Features.Projects.DTOs;
 using TaskFlow.Services.Features.Projects.Interfaces;
 using TaskFlow.Services.Features.Projects.Mappers;
-using TaskStatus = TaskFlow.Data.Entities.TaskStatus;
+using TaskFlow.Services.Features.Projects.Policies;
 
 namespace TaskFlow.Services.Features.Projects.Services;
 
 public class ProjectService : IProjectService
 {
+    public const int MaxProjectsPerWorkspace = ProjectLimits.MaxProjectsPerWorkspace;
+
     private readonly IUnitOfWork _uow;
     private readonly IPermissionService _permissions;
-    private readonly ICurrentUser _currentUser;
+    private readonly ProjectAccess _access;
     private readonly IAuditLogger _audit;
     private readonly IValidator<CreateProjectDto> _createValidator;
+    private readonly IValidator<UpdateProjectDto> _updateValidator;
 
-    private IGenericRepository<Project> Projects
-        => _uow.Repository<Project>();
-
-    public ProjectService(
-        IUnitOfWork uow,
-        IPermissionService permissions,
-        ICurrentUser currentUser,
-        IAuditLogger audit,
-        IValidator<CreateProjectDto> createValidator)
+    public ProjectService(IUnitOfWork uow, IPermissionService permissions, ProjectAccess access, IAuditLogger audit,
+                          IValidator<CreateProjectDto> createValidator, IValidator<UpdateProjectDto> updateValidator)
     {
         _uow = uow;
         _permissions = permissions;
-        _currentUser = currentUser;
+        _access = access;
         _audit = audit;
         _createValidator = createValidator;
+        _updateValidator = updateValidator;
     }
 
-    // 1. Create Project
-    public async Task<ServiceResult<ProjectResponseDto>> CreateAsync(
-        CreateProjectDto dto)
+    public async Task<ProjectResponseDto> CreateAsync(int workspaceId, string userId, CreateProjectDto dto)
     {
-        var validation = await _createValidator.ValidateAsync(dto);
+        await _permissions.RequireAsync(workspaceId, userId, Permission.CreateProjects);
+        await _createValidator.EnsureValidAsync(dto);
 
-        if (!validation.IsValid)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                validation.Errors[0].ErrorMessage);
-        }
+        var key = dto.Key.Trim().ToUpperInvariant();
+        if (await _uow.Projects.KeyExistsAsync(workspaceId, key))
+            throw new BusinessRuleException($"The key {key} is already used by another project in this workspace.");
+        if (await _uow.Projects.CountAsync(workspaceId) >= ProjectLimits.MaxProjectsPerWorkspace)
+            throw new BusinessRuleException($"A workspace can have at most {ProjectLimits.MaxProjectsPerWorkspace} projects.");
 
-        await EnsureCanManageAsync();
-
-        var workspaceExists = await _uow
-            .Repository<Workspace>()
-            .ExistsAsync(w => w.Id == dto.WorkspaceId);
-
-        if (!workspaceExists)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "Workspace not found.");
-        }
-
-        var managerExists = await _uow
-            .Repository<ApplicationUser>()
-            .ExistsAsync(u => u.Id == dto.ProjectManagerId && u.IsActive);
-
-        if (!managerExists)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "The selected Project Manager does not exist or is inactive.");
-        }
-
-        var hasManagerRole = await _permissions.HasRoleAsync(
-            dto.ProjectManagerId,
-            RoleNames.ProjectManager);
-
-        if (!hasManagerRole)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "The selected user is not a Project Manager.");
-        }
+        var board = new Board { Name = "Main Board", Position = 0 };
+        var names = ProjectTemplates.ColumnNames(dto.Template);
+        for (var i = 0; i < names.Count; i++) board.Columns.Add(new Column { Name = names[i], Position = i });
 
         var project = new Project
         {
-            WorkspaceId = dto.WorkspaceId,
-            Name = dto.Name.Trim(),
-            Description = dto.Description?.Trim(),
-            StartDate = dto.StartDate,
-            EndDate = dto.EndDate,
-            Status = ProjectStatus.Planning,
-            ProjectManagerId = dto.ProjectManagerId
+            WorkspaceId = workspaceId, Name = dto.Name.Trim(), Key = key, Description = TextHelper.CleanOrNull(dto.Description),
+            Template = dto.Template, CreatedById = userId
         };
+        project.Boards.Add(board);
 
-        await Projects.AddAsync(project);
+        await _uow.Projects.AddAsync(project);
         await _uow.SaveChangesAsync();
-
-        // Create a default Board for the new Project.
-        var board = new Board
-        {
-            Name = project.Name,
-            ProjectId = project.Id,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        await _uow.Repository<Board>().AddAsync(board);
-        await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync(
-            "ProjectCreated",
-            nameof(Project),
-            project.Id);
-
-        return ServiceResult<ProjectResponseDto>.Success(
-            await MapAsync(project));
+        await _audit.LogAsync(userId, "ProjectCreated", nameof(Project), project.Id, $"{project.Name} ({dto.Template})", workspaceId);
+        return ProjectMapper.ToDto(project);
     }
 
-    // 2. Update Project
-    public async Task<ServiceResult<ProjectResponseDto>> UpdateAsync(
-        int id,
-        UpdateProjectDto dto)
+    public async Task<List<ProjectResponseDto>> GetByWorkspaceAsync(int workspaceId, string userId, bool includeArchived = false)
     {
-        await EnsureCanManageAsync();
+        await _permissions.RequireAsync(workspaceId, userId, Permission.ViewProjects);
+        var projects = await _uow.Projects.GetByWorkspaceAsync(workspaceId);
+        return projects.Where(p => includeArchived || !p.IsArchived).OrderBy(p => p.Name).Select(ProjectMapper.ToDto).ToList();
+    }
 
-        var project = await Projects.GetByIdAsync(id);
+    public async Task<ProjectResponseDto> GetAsync(int projectId, string userId) =>
+        ProjectMapper.ToDto(await _access.LoadAsync(projectId, userId, Permission.ViewProjects, allowArchived: true));
 
-        if (project == null)
-        {
-            throw new NotFoundException(nameof(Project), id);
-        }
-
-        if (string.IsNullOrWhiteSpace(dto.Name) ||
-            dto.Name.Trim().Length < 3)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "Project name must be at least 3 characters.");
-        }
-
-        if (dto.Name.Trim().Length > 150)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "Project name cannot exceed 150 characters.");
-        }
-
-        if (dto.Description?.Length > 1000)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "Project description cannot exceed 1000 characters.");
-        }
-
-        if (dto.EndDate.HasValue && dto.EndDate.Value <= dto.StartDate)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "End date must be after the start date.");
-        }
-
-        // Completed and Cancelled projects cannot change status.
-        if ((project.Status == ProjectStatus.Completed ||
-             project.Status == ProjectStatus.Cancelled) &&
-            dto.Status != project.Status)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                $"A {project.Status} project cannot change status.");
-        }
+    public async Task<ProjectResponseDto> UpdateAsync(int projectId, string userId, UpdateProjectDto dto)
+    {
+        var project = await _access.LoadAsync(projectId, userId, Permission.EditProjects);
+        await _updateValidator.EnsureValidAsync(dto);
 
         project.Name = dto.Name.Trim();
-        project.Description = dto.Description?.Trim();
-        project.StartDate = dto.StartDate;
-        project.EndDate = dto.EndDate;
-        project.Status = dto.Status;
-
-        Projects.Update(project);
-
+        project.Description = TextHelper.CleanOrNull(dto.Description);
         await _uow.SaveChangesAsync();
-
-        await _audit.LogAsync(
-            "ProjectUpdated",
-            nameof(Project),
-            project.Id);
-
-        return ServiceResult<ProjectResponseDto>.Success(
-            await MapAsync(project));
+        await _audit.LogAsync(userId, "ProjectUpdated", nameof(Project), projectId, project.Name, project.WorkspaceId);
+        return ProjectMapper.ToDto(project);
     }
 
-    // 3. Get Project by ID
-    public async Task<ServiceResult<ProjectResponseDto>> GetByIdAsync(
-        int id)
+    public async Task SetArchivedAsync(int projectId, string userId, bool archived)
     {
-        var project = await Projects.GetByIdAsync(id);
-
-        if (project == null)
-        {
-            return ServiceResult<ProjectResponseDto>.Failure(
-                "Project not found.");
-        }
-
-        return ServiceResult<ProjectResponseDto>.Success(
-            await MapAsync(project));
+        var project = await _access.LoadAsync(projectId, userId, Permission.EditProjects, allowArchived: true);
+        project.IsArchived = archived;
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, archived ? "ProjectArchived" : "ProjectRestored", nameof(Project), projectId, project.Name, project.WorkspaceId);
     }
 
-    // 4. Get Projects by Workspace
-    public async Task<ServiceResult<IReadOnlyList<ProjectResponseDto>>>
-        GetByWorkspaceAsync(int workspaceId)
+    public async Task DeleteAsync(int projectId, string userId)
     {
-        var workspaceExists = await _uow
-            .Repository<Workspace>()
-            .ExistsAsync(w => w.Id == workspaceId);
-
-        if (!workspaceExists)
-        {
-            return ServiceResult<IReadOnlyList<ProjectResponseDto>>.Failure(
-                "Workspace not found.");
-        }
-
-        var projects = (await Projects.GetAllNoTrackingAsync())
-            .Where(p => p.WorkspaceId == workspaceId)
-            .OrderByDescending(p => p.CreatedAt)
-            .ToList();
-
-        var result = new List<ProjectResponseDto>();
-
-        foreach (var project in projects)
-        {
-            result.Add(await MapAsync(project));
-        }
-
-        return ServiceResult<IReadOnlyList<ProjectResponseDto>>.Success(
-            result);
-    }
-
-    // 5. Calculate Project Progress
-    // Progress = Completed Tasks / Total Tasks * 100
-    public async Task<double> GetProgressAsync(int projectId)
-    {
-        var projectExists = await Projects.ExistsAsync(
-            p => p.Id == projectId);
-
-        if (!projectExists)
-        {
-            throw new NotFoundException(nameof(Project), projectId);
-        }
-
-        var teams = await _uow
-            .Repository<Team>()
-            .GetAllNoTrackingAsync();
-
-        var teamIds = teams
-            .Where(t => t.ProjectId == projectId)
-            .Select(t => t.Id)
-            .ToHashSet();
-
-        if (teamIds.Count == 0)
-        {
-            return 0;
-        }
-
-        var tasks = await _uow
-            .Repository<TaskItem>()
-            .GetAllNoTrackingAsync();
-
-        var projectTasks = tasks
-            .Where(t => teamIds.Contains(t.TeamId))
-            .ToList();
-
-        int totalTasks = projectTasks.Count;
-
-        if (totalTasks == 0)
-        {
-            return 0;
-        }
-
-        int completedTasks = projectTasks.Count(
-            t => t.Status == TaskStatus.Completed);
-
-        return Math.Round(
-            completedTasks * 100.0 / totalTasks,
-            1);
-    }
-
-    // 6. Get current user
-    private int RequireUser()
-    {
-        return _currentUser.UserId
-            ?? throw new UnauthorizedOperationException(
-                "You must be signed in.");
-    }
-
-    // 7. Check Manage Projects Permission
-    private Task EnsureCanManageAsync()
-    {
-        return _permissions.EnsurePermissionAsync(
-            RequireUser(),
-            AppPermissions.ManageProjects);
-    }
-
-    // 8. Map Project to Response DTO
-    private async Task<ProjectResponseDto> MapAsync(Project project)
-    {
-        var teams = await _uow
-            .Repository<Team>()
-            .GetAllNoTrackingAsync();
-
-        int teamsCount = teams.Count(
-            t => t.ProjectId == project.Id);
-
-        double progress = await GetProgressAsync(project.Id);
-
-        return ProjectMapper.ToDto(
-            project,
-            teamsCount,
-            progress);
+        var project = await _access.LoadAsync(projectId, userId, Permission.DeleteProjects, allowArchived: true);
+        _uow.Projects.Remove(project);
+        await _uow.SaveChangesAsync();
+        await _audit.LogAsync(userId, "ProjectDeleted", nameof(Project), projectId, project.Name, project.WorkspaceId);
     }
 }

@@ -1,4 +1,4 @@
-﻿
+
 // ==========================================
 // TASKFLOW - PROFILE PAGE JAVASCRIPT
 // ==========================================
@@ -186,15 +186,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
         profileForm.addEventListener("submit", function (event) {
 
-            event.preventDefault();
-
-            if (!profileForm.reportValidity()) return;
-
-            updateSidebar();
-
-            showToast(
-                "Profile preview updated. Connect the form to your backend to save changes."
-            );
+            // valid form: the browser posts it to Account/UpdateProfile
+            if (!profileForm.reportValidity()) event.preventDefault();
 
         });
 
@@ -267,9 +260,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
         passwordForm.addEventListener("submit", function (event) {
 
-            event.preventDefault();
-
-            if (!passwordForm.reportValidity()) return;
+            if (!passwordForm.reportValidity()) { event.preventDefault(); return; }
 
             const currentPassword = document.getElementById(
                 "currentPassword"
@@ -284,6 +275,7 @@ document.addEventListener("DOMContentLoaded", function () {
             ).value;
 
             if (newPassword.length < 8) {
+                event.preventDefault();
                 showToast(
                     "New password must be at least 8 characters.",
                     "error"
@@ -292,6 +284,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
 
             if (currentPassword === newPassword) {
+                event.preventDefault();
                 showToast(
                     "New password must be different from current password.",
                     "error"
@@ -300,6 +293,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
 
             if (newPassword !== confirmPassword) {
+                event.preventDefault();
                 showToast(
                     "Passwords do not match.",
                     "error"
@@ -307,11 +301,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 return;
             }
 
-            showToast(
-                "Password validation successful. Backend integration is required to update it."
-            );
-
-            passwordForm.reset();
+            // valid: the browser posts it to Account/ChangePassword
 
         });
 

@@ -1,47 +1,211 @@
-﻿@model TaskFlow.Web.ViewModels.Workspaces.WorkspaceDetailsVM
+@model WorkspaceDetailsVM
 @{
-    ViewData["Title"] = Model.Name;
+    ViewData["Title"] = Model.Workspace.Name;
+    var tab = (string)ViewBag.Tab;
+    var inviteLink = TempData["InviteLink"] as string;
+    var inviteEmail = TempData["InviteEmail"] as string;
+    string Active(string t) => tab == t ? "active" : "";
+    string Show(string t) => tab == t ? "show active" : "";
 }
-
-<div class="d-flex justify-content-between align-items-start mb-4">
+<div class="pg-head">
     <div>
-        <a asp-action="Index" class="small">&larr; Workspaces</a>
-        <h2 class="mb-1">@Model.Name</h2>
-        <p class="text-muted mb-0">@(Model.Description ?? "No description")</p>
+        <div class="crumbs"><a asp-action="Index">Workspaces</a> <i class="fa-solid fa-chevron-right"></i> <span>@Model.Workspace.Name</span></div>
+        <h1 class="pg-title">@Model.Workspace.Name <span class="role-badge role-@Model.MyRole.ToString().ToLower() ms-2">@Model.MyRole</span></h1>
+        <p class="pg-sub">@(string.IsNullOrWhiteSpace(Model.Workspace.Description) ? "No description" : Model.Workspace.Description)</p>
     </div>
-    <div>
-        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-outline-secondary">Edit</a>
-        <a asp-controller="Teams" asp-action="Create" asp-route-workspaceId="@Model.Id" class="btn btn-primary">+ New Team</a>
+    <div class="d-flex gap-2">
+        @if (Model.CanManageWorkspace)
+        {
+            <a asp-action="Edit" asp-route-id="@Model.Workspace.Id" class="btn btn-outline-secondary"><i class="fa-solid fa-pen me-2"></i>Edit</a>
+        }
+        @if (Model.CanDelete)
+        {
+            <form asp-action="Delete" asp-route-id="@Model.Workspace.Id" method="post" data-confirm="Delete this workspace with ALL its projects, tasks and teams? This cannot be undone.">
+                <button class="btn btn-outline-danger"><i class="fa-solid fa-trash me-2"></i>Delete</button>
+            </form>
+        }
     </div>
 </div>
 
-@if (TempData["Success"] != null)
+@if (!string.IsNullOrEmpty(inviteLink))
 {
-    <div class="alert alert-success">@TempData["Success"]</div>
+    <div class="alert alert-success d-flex flex-wrap align-items-center gap-3">
+        <div class="flex-grow-1">
+            <b>Invitation link for @inviteEmail</b> (valid for 7 days). Send it to the person: it works only with that e-mail address.
+            <input class="form-control form-control-sm mt-2" id="inviteLink" value="@inviteLink" readonly />
+        </div>
+        <button type="button" class="btn btn-success btn-sm" data-copy="#inviteLink"><i class="fa-regular fa-copy me-1"></i>Copy</button>
+    </div>
 }
 
-<h4 class="mb-3">Teams</h4>
-@if (!Model.Teams.Any())
-{
-    <div class="alert alert-info">No teams yet. Create the first one.</div>
-}
-else
-{
-    <div class="row g-3">
-        @foreach (var t in Model.Teams)
+<ul class="nav nav-tabs tf-tabs mb-4">
+    <li class="nav-item"><button class="nav-link @Active("projects")" data-bs-toggle="tab" data-bs-target="#tab-projects" type="button">Projects <span class="count">@Model.Projects.Count</span></button></li>
+    <li class="nav-item"><button class="nav-link @Active("members")" data-bs-toggle="tab" data-bs-target="#tab-members" type="button">Members <span class="count">@Model.Workspace.Members.Count</span></button></li>
+    <li class="nav-item"><button class="nav-link @Active("teams")" data-bs-toggle="tab" data-bs-target="#tab-teams" type="button">Teams <span class="count">@Model.Teams.Count</span></button></li>
+    @if (Model.CanInvite)
+    {
+        <li class="nav-item"><button class="nav-link @Active("invitations")" data-bs-toggle="tab" data-bs-target="#tab-invitations" type="button">Invitations <span class="count">@Model.Pending.Count</span></button></li>
+    }
+</ul>
+
+<div class="tab-content">
+    <!-- projects -->
+    <div class="tab-pane fade @Show("projects")" id="tab-projects">
+        @if (Model.CanCreateProjects)
         {
-            <div class="col-md-6 col-lg-4">
-                <div class="card h-100 shadow-sm">
-                    <div class="card-body">
-                        <h5 class="card-title">@t.Name</h5>
-                        <p class="card-text text-muted">@(t.Description ?? "No description")</p>
-                        <span class="badge bg-info text-dark">@t.MembersCount Members</span>
+            <div class="mb-3"><a asp-controller="Projects" asp-action="Create" asp-route-workspaceId="@Model.Workspace.Id" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus me-2"></i>New project</a></div>
+        }
+        @if (!Model.Projects.Any())
+        {
+            <div class="empty-state"><i class="fa-solid fa-folder-plus"></i><p>This workspace has no projects yet.</p></div>
+        }
+        else
+        {
+            <div class="row g-3">
+                @foreach (var p in Model.Projects)
+                {
+                    <div class="col-md-6 col-xl-4">
+                        <div class="tf-card h-100">
+                            <div class="d-flex align-items-center gap-2 mb-2"><span class="key-badge">@p.Key</span><h6 class="mb-0 text-truncate">@p.Name</h6></div>
+                            <p class="text-muted small">@(string.IsNullOrWhiteSpace(p.Description) ? "No description" : p.Description)</p>
+                            <div class="d-flex gap-2">
+                                <a asp-controller="Board" asp-action="Kanban" asp-route-id="@p.Id" class="btn btn-sm btn-primary">Open board</a>
+                                <a asp-controller="Projects" asp-action="Settings" asp-route-id="@p.Id" class="btn btn-sm btn-outline-secondary">Settings</a>
+                            </div>
+                        </div>
                     </div>
-                    <div class="card-footer text-end">
-                        <a asp-controller="Teams" asp-action="Details" asp-route-id="@t.Id" class="btn btn-sm btn-outline-primary">Manage</a>
-                    </div>
-                </div>
+                }
             </div>
         }
     </div>
-}
+
+    <!-- members -->
+    <div class="tab-pane fade @Show("members")" id="tab-members">
+        @if (Model.CanInvite)
+        {
+            <div class="tf-card mb-3">
+                <h6 class="mb-3">Add a person</h6>
+                <form asp-action="AddMember" asp-route-id="@Model.Workspace.Id" method="post" class="row g-2 align-items-end">
+                    <div class="col-md-6"><label class="form-label small">E-mail</label><input type="email" name="email" class="form-control" placeholder="name@company.com" required /></div>
+                    <div class="col-md-3">
+                        <label class="form-label small">Role</label>
+                        <select name="role" class="form-select">
+                            <option value="@((int)WorkspaceRole.Member)">Member</option>
+                            <option value="@((int)WorkspaceRole.Viewer)">Viewer</option>
+                            @if (Model.MyRole == WorkspaceRole.Owner) { <option value="@((int)WorkspaceRole.Admin)">Admin</option> }
+                        </select>
+                    </div>
+                    <div class="col-md-3"><button class="btn btn-primary w-100"><i class="fa-solid fa-user-plus me-2"></i>Add / Invite</button></div>
+                </form>
+                <div class="form-text mt-2">If the person already has an account he is added at once. Otherwise you get an invitation link to send him.</div>
+            </div>
+        }
+
+        <div class="tf-card p-0 table-responsive">
+            <table class="table tf-table align-middle mb-0">
+                <thead><tr><th>Member</th><th>Role</th><th>Joined</th><th class="text-end">Actions</th></tr></thead>
+                <tbody>
+                @foreach (var m in Model.Workspace.Members.OrderByDescending(m => m.Role).ThenBy(m => m.FullName))
+                {
+                    var isMe = m.UserId == Model.MyId;
+                    <tr>
+                        <td><div class="d-flex align-items-center gap-2"><span class="avatar-sm">@UserExtensions.Initials(m.FullName)</span><b>@m.FullName</b>@if (isMe) { <span class="chip">You</span> }</div></td>
+                        <td>
+                            @if (Model.CanManageMembers && m.Role != WorkspaceRole.Owner && !isMe)
+                            {
+                                <form asp-action="ChangeRole" asp-route-id="@Model.Workspace.Id" method="post" class="m-0">
+                                    <input type="hidden" name="userId" value="@m.UserId" />
+                                    <select name="role" class="form-select form-select-sm role-select" onchange="this.form.submit()">
+                                        @foreach (var r in new[] { WorkspaceRole.Viewer, WorkspaceRole.Member, WorkspaceRole.Admin })
+                                        {
+                                            <option value="@((int)r)" selected="@(r == m.Role)">@r</option>
+                                        }
+                                    </select>
+                                </form>
+                            }
+                            else
+                            {
+                                <span class="role-badge role-@m.Role.ToString().ToLower()">@m.Role</span>
+                            }
+                        </td>
+                        <td class="text-muted small">@m.JoinedAt.ToString("MMM dd, yyyy")</td>
+                        <td class="text-end">
+                            @if (m.Role != WorkspaceRole.Owner && (isMe || Model.CanManageMembers))
+                            {
+                                <form asp-action="RemoveMember" asp-route-id="@Model.Workspace.Id" method="post" class="d-inline" data-confirm="@(isMe ? "Leave this workspace?" : $"Remove {m.FullName} from the workspace?")">
+                                    <input type="hidden" name="userId" value="@m.UserId" />
+                                    <button class="btn btn-sm btn-outline-danger">@(isMe ? "Leave" : "Remove")</button>
+                                </form>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- teams -->
+    <div class="tab-pane fade @Show("teams")" id="tab-teams">
+        <div class="mb-3"><a asp-controller="Teams" asp-action="Index" class="btn btn-outline-primary btn-sm">Manage teams</a></div>
+        @if (!Model.Teams.Any())
+        {
+            <div class="empty-state"><i class="fa-solid fa-users"></i><p>No teams yet.</p></div>
+        }
+        else
+        {
+            <div class="row g-3">
+                @foreach (var t in Model.Teams)
+                {
+                    <div class="col-md-6 col-xl-4">
+                        <div class="tf-card h-100">
+                            <h6>@t.Name</h6>
+                            <p class="text-muted small">@(string.IsNullOrWhiteSpace(t.Description) ? "No description" : t.Description)</p>
+                            <div class="d-flex flex-wrap gap-1">
+                                @foreach (var m in t.Members) { <span class="chip">@(m.IsLead ? "★ " : "")@m.FullName</span> }
+                                @if (!t.Members.Any()) { <span class="text-muted small">No members</span> }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- invitations -->
+    @if (Model.CanInvite)
+    {
+        <div class="tab-pane fade @Show("invitations")" id="tab-invitations">
+            @if (!Model.Pending.Any())
+            {
+                <div class="empty-state"><i class="fa-regular fa-envelope"></i><p>No pending invitations.</p></div>
+            }
+            else
+            {
+                <div class="tf-card p-0 table-responsive">
+                    <table class="table tf-table align-middle mb-0">
+                        <thead><tr><th>E-mail</th><th>Role</th><th>Sent</th><th>Expires</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var i in Model.Pending)
+                        {
+                            <tr>
+                                <td>@i.Email</td>
+                                <td><span class="role-badge role-@i.Role.ToString().ToLower()">@i.Role</span></td>
+                                <td class="text-muted small">@i.CreatedAt.ToString("MMM dd")</td>
+                                <td class="text-muted small">@i.ExpiresAt.ToString("MMM dd")</td>
+                                <td class="text-end">
+                                    <form asp-controller="Invitations" asp-action="Revoke" method="post" class="d-inline" data-confirm="Revoke this invitation?">
+                                        <input type="hidden" name="workspaceId" value="@Model.Workspace.Id" />
+                                        <input type="hidden" name="invitationId" value="@i.Id" />
+                                        <button class="btn btn-sm btn-outline-danger">Revoke</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+</div>

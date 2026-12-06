@@ -1,4 +1,5 @@
-﻿@{
+@model ProfileVM
+@{
     ViewData["Title"] = "My Profile";
 }
 
@@ -48,7 +49,7 @@
 
                 <div class="profile-avatar-wrapper">
 
-                    <img src="https://ui-avatars.com/api/?name=Steven+Sameh&background=7567E8&color=fff&size=160"
+                    <img src="@UserExtensions.AvatarUrl(Model.FullName, 160)"
                          id="profileAvatar"
                          alt="Profile picture"
                          class="profile-avatar" />
@@ -68,14 +69,24 @@
                 </div>
 
                 <div class="profile-user-details">
-                    <h2 id="sidebarName">Steven Sameh</h2>
+                    <h2 id="sidebarName">@Model.FullName</h2>
 
-                    <p id="sidebarJob">Frontend Developer</p>
+                    <p id="sidebarJob">@(Model.JobRole == JobRole.TeamLeader ? "Team Leader" : Model.JobRole == JobRole.ProjectManager ? "Project Manager" : Model.JobRole == JobRole.SystemAdministrator ? "System Administrator" : Model.JobRole.ToString())</p>
 
-                    <span class="profile-member-badge">
-                        <i class="fa-solid fa-crown"></i>
-                        Free Member
-                    </span>
+                    @if (User.IsInRole("SuperAdmin"))
+                    {
+                        <span class="profile-member-badge">
+                            <i class="fa-solid fa-shield-halved"></i>
+                            Super Admin
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="profile-member-badge">
+                            <i class="fa-solid fa-crown"></i>
+                            Member
+                        </span>
+                    }
                 </div>
 
                 <div class="profile-user-divider"></div>
@@ -84,7 +95,7 @@
 
                     <div>
                         <i class="fa-regular fa-envelope"></i>
-                        <span id="sidebarEmail">steven@example.com</span>
+                        <span id="sidebarEmail">@Model.Email</span>
                     </div>
 
                     <div>
@@ -94,7 +105,7 @@
 
                     <div>
                         <i class="fa-regular fa-calendar"></i>
-                        <span>Joined November 2026</span>
+                        <span>Joined @Model.CreatedAt.ToString("MMMM yyyy")</span>
                     </div>
 
                 </div>
@@ -115,7 +126,7 @@
                     </div>
 
                     <div>
-                        <strong>24</strong>
+                        <strong>@Model.AssignedTasks</strong>
                         <span>Total Tasks</span>
                     </div>
                 </div>
@@ -126,7 +137,7 @@
                     </div>
 
                     <div>
-                        <strong>18</strong>
+                        <strong>@Model.DoneTasks</strong>
                         <span>Completed Tasks</span>
                     </div>
                 </div>
@@ -137,7 +148,7 @@
                     </div>
 
                     <div>
-                        <strong>5</strong>
+                        <strong>@Model.Projects</strong>
                         <span>Active Projects</span>
                     </div>
                 </div>
@@ -195,7 +206,7 @@
                     </div>
 
 
-                    <form id="profileForm">
+                    <form id="profileForm" asp-controller="Account" asp-action="UpdateProfile" method="post">
 
                         <div class="profile-form-grid">
 
@@ -211,7 +222,7 @@
                                     <input type="text"
                                            id="fullName"
                                            name="FullName"
-                                           value="Steven Sameh"
+                                           value="@Model.FullName"
                                            placeholder="Enter your full name"
                                            required
                                            maxlength="100" />
@@ -231,7 +242,8 @@
                                     <input type="email"
                                            id="email"
                                            name="Email"
-                                           value="steven@example.com"
+                                           value="@Model.Email"
+                                           readonly
                                            placeholder="Enter your email"
                                            required />
                                 </div>
@@ -250,6 +262,7 @@
                                     <input type="tel"
                                            id="phone"
                                            name="Phone"
+                                           disabled
                                            value="+20 100 000 0000"
                                            placeholder="Enter your phone number" />
                                 </div>
@@ -265,13 +278,9 @@
                                 <div class="profile-input-wrapper">
                                     <i class="fa-solid fa-briefcase"></i>
 
-                                    <input type="text"
-                                           id="jobTitle"
-                                           name="JobTitle"
-                                           value="Frontend Developer"
-                                           placeholder="Enter your job title"
-                                           maxlength="100" />
+                                    <input id="jobTitle" class="profile-select" value="@(Model.JobRole == JobRole.SystemAdministrator ? "System Administrator" : Model.JobRole == JobRole.TeamLeader ? "Team Leader" : Model.JobRole == JobRole.ProjectManager ? "Project Manager" : Model.JobRole.ToString())" readonly aria-describedby="jobRoleHelp" />
                                 </div>
+                                <small id="jobRoleHelp" class="text-muted">Your job role is assigned by the system administrator.</small>
                             </div>
 
 
@@ -287,6 +296,7 @@
                                     <input type="text"
                                            id="location"
                                            name="Location"
+                                           disabled
                                            value="Cairo, Egypt"
                                            placeholder="Enter your location"
                                            maxlength="100" />
@@ -306,6 +316,7 @@
                                     <input type="url"
                                            id="website"
                                            name="Website"
+                                           disabled
                                            placeholder="https://example.com" />
                                 </div>
                             </div>
@@ -319,6 +330,7 @@
 
                                 <textarea id="bio"
                                           name="Bio"
+                                          disabled
                                           rows="4"
                                           maxlength="500"
                                           placeholder="Tell us a little about yourself...">Passionate developer interested in building modern web applications and creating great user experiences.</textarea>
@@ -422,7 +434,7 @@
                     </div>
 
 
-                    <form id="passwordForm">
+                    <form id="passwordForm" asp-controller="Account" asp-action="ChangePassword" method="post">
 
                         <div class="profile-form-grid security-grid">
 
@@ -435,7 +447,7 @@
                                     <i class="fa-solid fa-lock"></i>
 
                                     <input type="password"
-                                           id="currentPassword"
+                                           id="currentPassword" name="currentPassword"
                                            placeholder="Enter current password"
                                            required />
 
@@ -458,7 +470,7 @@
                                     <i class="fa-solid fa-key"></i>
 
                                     <input type="password"
-                                           id="newPassword"
+                                           id="newPassword" name="newPassword"
                                            placeholder="Enter new password"
                                            minlength="8"
                                            required />
@@ -482,7 +494,7 @@
                                     <i class="fa-solid fa-key"></i>
 
                                     <input type="password"
-                                           id="confirmPassword"
+                                           id="confirmPassword" name="confirmPassword"
                                            placeholder="Confirm your new password"
                                            minlength="8"
                                            required />

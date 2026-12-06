@@ -1,41 +1,37 @@
-﻿@model List<TaskFlow.Web.ViewModels.Workspaces.WorkspaceListItemVM>
+@model List<WorkspaceCardVM>
 @{
     ViewData["Title"] = "Workspaces";
 }
-
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2 class="mb-0">Workspaces</h2>
-    <a asp-action="Create" class="btn btn-primary">+ New Workspace</a>
+<div class="pg-head">
+    <div><h1 class="pg-title">Workspaces</h1><p class="pg-sub">A workspace is a company or a department: it holds the people, the teams and the projects.</p></div>
+    <a asp-action="Create" class="btn btn-primary"><i class="fa-solid fa-plus me-2"></i>New Workspace</a>
 </div>
-
-@if (TempData["Success"] != null)
-{
-    <div class="alert alert-success">@TempData["Success"]</div>
-}
 
 @if (!Model.Any())
 {
-    <div class="alert alert-info">No workspaces yet. Create your first one.</div>
+    <div class="empty-state"><i class="fa-solid fa-layer-group"></i><p>No workspaces yet. Create your first one.</p><a asp-action="Create" class="btn btn-primary btn-sm">Create workspace</a></div>
 }
 else
 {
     <div class="row g-3">
         @foreach (var w in Model)
         {
-            <div class="col-md-6 col-lg-4">
-                <div class="card h-100 shadow-sm">
-                    <div class="card-body">
-                        <h5 class="card-title">@w.Name</h5>
-                        <p class="card-text text-muted">@(w.Description ?? "No description")</p>
-                        <span class="badge bg-secondary me-1">@w.TeamsCount Teams</span>
-                        <span class="badge bg-info text-dark">@w.MembersCount Members</span>
+            <div class="col-md-6 col-xl-4">
+                <div class="tf-card ws-card h-100">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <span class="ws-icon"><i class="fa-solid fa-layer-group"></i></span>
+                        <span class="role-badge role-@w.MyRole.ToString().ToLower()">@w.MyRole</span>
                     </div>
-                    <div class="card-footer d-flex justify-content-between align-items-center">
-                        <span class="text-muted small">Created @w.CreatedAt.ToString("yyyy-MM-dd")</span>
-                        <div>
-                            <a asp-action="Details" asp-route-id="@w.Id" class="btn btn-sm btn-outline-primary">Open</a>
-                            <a asp-action="Edit" asp-route-id="@w.Id" class="btn btn-sm btn-outline-secondary">Edit</a>
-                        </div>
+                    <h5 class="mb-1">@w.Workspace.Name</h5>
+                    <p class="text-muted small mb-3">@(string.IsNullOrWhiteSpace(w.Workspace.Description) ? "No description" : w.Workspace.Description)</p>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <span class="chip"><i class="fa-solid fa-folder-open"></i> @w.Projects projects</span>
+                        <span class="chip"><i class="fa-solid fa-users"></i> @w.Teams teams</span>
+                        <span class="chip"><i class="fa-solid fa-user"></i> @w.Workspace.Members.Count members</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-auto">
+                        <small class="text-muted">Created @w.Workspace.CreatedAt.ToString("MMM dd, yyyy")</small>
+                        <a asp-action="Details" asp-route-id="@w.Workspace.Id" class="btn btn-sm btn-outline-primary">Open</a>
                     </div>
                 </div>
             </div>

@@ -1,10 +1,11 @@
-﻿// Features/Workspaces/DTOs/WorkspaceResponseDto.cs
-using TaskFlow.Data.Entities;
-
 namespace TaskFlow.Services.Features.Workspaces.DTOs;
 
-public record WorkspaceResponseDto(
-    int Id, string Name, string? Description, int OwnerId, int MembersCount, int ProjectsCount);
-
-// لصفحة Members
-public record WorkspaceMemberDto(int UserId, string FullName, WorkspaceRole Role, DateTime JoinedAt);
+public class WorkspaceResponseDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string OwnerId { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public List<WorkspaceMemberDto> Members { get; set; } = new();
+}

@@ -1,0 +1,117 @@
+@model BoardVM
+@{
+    var lanes = new[]
+    {
+        (WorkStatus.ToDo, "To Do", "status-todo"),
+        (WorkStatus.InProgress, "In Progress", "status-progress"),
+        (WorkStatus.Review, "Review", "status-review"),
+        (WorkStatus.Done, "Done", "status-done")
+    };
+}
+<div class="kanban-board" id="kanbanBoard">
+    @foreach (var (status, title, dot) in lanes)
+    {
+        var cards = Model.Cards.Where(c => c.Task.Status == status && !c.Task.IsArchived).ToList();
+        <section class="kanban-column" data-status="@((int)status)">
+            <div class="kanban-column-header">
+                <h3 class="kanban-column-title">
+                    <span class="kanban-status-dot @dot"></span>
+                    @title
+                    <span class="kanban-column-count">@cards.Count</span>
+                </h3>
+            </div>
+
+            <div class="kanban-tasks">
+                @foreach (var card in cards)
+                {
+                    var t = card.Task;
+                    var draggable = Model.CanEdit && card.AllowedNext.Any();
+                    <article class="kanban-card"
+                             draggable="@(draggable ? "true" : "false")"
+                             data-task-id="@t.Id"
+                             data-status="@((int)t.Status)"
+                             data-allowed="@string.Join(",", card.AllowedNext.Select(s => (int)s))"
+                             data-assignee="@(t.AssigneeId ?? "")"
+                             data-search="@((t.Title + " " + t.Description + " " + card.AssigneeName).ToLowerInvariant())">
+
+                        <div class="kanban-card-top">
+                            <span class="kanban-card-category category-design">@(string.IsNullOrEmpty(card.ColumnName) ? "-" : card.ColumnName)</span>
+                            <span class="badge rounded-pill ms-1 priority-@t.Priority.ToString().ToLowerInvariant()">@t.Priority</span>
+                            @if (!string.IsNullOrWhiteSpace(t.Swimlane)) { <span class="badge rounded-pill bg-light text-dark ms-1">@t.Swimlane</span> }
+                            @if (Model.CanEdit && card.AllowedNext.Any())
+                            {
+                                <div class="dropdown">
+                                    <button class="kanban-card-menu" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Move task"><i class="fa-solid fa-ellipsis"></i></button>
+                                    <ul class="dropdown-menu dropdown-menu-end tf-dropdown">
+                                        @foreach (var next in card.AllowedNext)
+                                        {
+                                            <li><button type="button" class="dropdown-item" data-move="@((int)next)"><i class="fa-solid fa-arrow-right me-2"></i>Move to @next</button></li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+                        </div>
+
+                        <h4 class="kanban-card-title">
+                            @if (t.ParentTaskId != null) { <i class="fa-solid fa-sitemap me-1 text-muted" title="Subtask"></i> }
+                            <a asp-controller="Tasks" asp-action="Details" asp-route-id="@t.Id" class="card-link">@t.Title</a>
+                        </h4>
+
+                        @if (!string.IsNullOrWhiteSpace(t.Description))
+                        {
+                            <p class="kanban-card-description">@t.Description</p>
+                        }
+
+                        @{
+                            var pct = t.Status == WorkStatus.Done ? 100
+                                : card.SubtasksTotal > 0 ? (int)Math.Round(card.SubtasksDone * 100.0 / card.SubtasksTotal)
+                                : t.Status == WorkStatus.Review ? 85
+                                : t.Status == WorkStatus.InProgress ? 50 : 0;
+                        }
+                        <div class="kanban-progress">
+                            <div class="kanban-progress-info">
+                                <span><i class="fa-solid fa-chart-simple me-1"></i>Progress estimate</span>
+                                <strong>@pct%</strong>
+                            </div>
+                            <div class="kanban-progress-track"><div class="kanban-progress-fill" style="width:@(pct)%"></div></div>
+                            @if (card.SubtasksTotal > 0)
+                            {
+                                <small class="kanban-progress-note">@card.SubtasksDone of @card.SubtasksTotal checklist items complete</small>
+                            }
+                        </div>
+
+                        <div class="kanban-card-footer">
+                            <div class="kanban-card-meta">
+                                @if (t.DueDate != null)
+                                {
+                                    <span class="kanban-meta-item kanban-due-date @(card.IsOverdue ? "overdue" : "")"><i class="fa-regular fa-calendar"></i> @t.DueDate.Value.ToString("MMM dd")</span>
+                                }
+                                @if (t.EstimatedMinutes != null)
+                                {
+                                    <span class="kanban-meta-item"><i class="fa-regular fa-clock"></i> @UserExtensions.Minutes(t.EstimatedMinutes.Value)</span>
+                                }
+                            </div>
+                            <div class="kanban-avatars">
+                                @if (card.AssigneeName != null)
+                                {
+                                    <span class="kanban-assignee-name"><i class="fa-solid fa-user-check me-1"></i>@card.AssigneeName</span>
+                                    <span class="kanban-avatar" title="@card.AssigneeName">@UserExtensions.Initials(card.AssigneeName)</span>
+                                }
+                                else
+                                {
+                                    <span class="kanban-assignee-name text-muted">Unassigned</span>
+                                    <span class="kanban-avatar kanban-avatar-more" title="Unassigned"><i class="fa-regular fa-user"></i></span>
+                                }
+                            </div>
+                        </div>
+                    </article>
+                }
+
+                @if (!cards.Any())
+                {
+                    <div class="kanban-empty"><i class="fa-regular fa-folder-open kanban-empty-icon"></i><p>No tasks</p></div>
+                }
+            </div>
+        </section>
+    }
+</div>

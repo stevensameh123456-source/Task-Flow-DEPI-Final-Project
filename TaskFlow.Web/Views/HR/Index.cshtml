@@ -1,0 +1,27 @@
+@{
+    ViewData["Title"] = "HR Dashboard";
+}
+<div class="pg-head">
+ <div><span class="badge rounded-pill text-bg-primary mb-2">PEOPLE OPERATIONS</span><h1 class="pg-title">HR Dashboard</h1><p class="pg-sub">A clear overview of your people, teams and work activity.</p></div>
+ <a asp-action="Employees" class="btn btn-primary"><i class="fa-solid fa-users me-2"></i>View employees</a>
+</div>
+<div class="row g-3 mb-4">
+ <div class="col-6 col-xl"><div class="tf-card p-3 h-100"><div class="text-muted small">Active employees</div><div class="fs-2 fw-bold">@ViewBag.EmployeeCount</div><i class="fa-solid fa-user-group text-primary"></i></div></div>
+ <div class="col-6 col-xl"><div class="tf-card p-3 h-100"><div class="text-muted small">HR users</div><div class="fs-2 fw-bold">@ViewBag.HrCount</div><i class="fa-solid fa-user-shield text-primary"></i></div></div>
+ <div class="col-6 col-xl"><div class="tf-card p-3 h-100"><div class="text-muted small">Teams</div><div class="fs-2 fw-bold">@ViewBag.TeamCount</div><i class="fa-solid fa-people-group text-primary"></i></div></div>
+ <div class="col-6 col-xl"><div class="tf-card p-3 h-100"><div class="text-muted small">Open tasks</div><div class="fs-2 fw-bold">@ViewBag.OpenTasks</div><i class="fa-solid fa-list-check text-warning"></i></div></div>
+ <div class="col-6 col-xl"><div class="tf-card p-3 h-100"><div class="text-muted small">Completed tasks</div><div class="fs-2 fw-bold">@ViewBag.CompletedTasks</div><i class="fa-solid fa-circle-check text-success"></i></div></div>
+</div>
+<div class="row g-3">
+ <div class="col-lg-7"><div class="tf-card h-100"><div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Recently joined</h5><a asp-action="Employees" class="btn btn-sm btn-outline-primary">All employees</a></div>
+ <div class="table-responsive"><table class="table tf-table align-middle mb-0"><thead><tr><th>Employee</th><th>Job title</th><th>Joined</th></tr></thead><tbody>
+ @foreach (var u in (IEnumerable<TaskFlow.Data.Identity.ApplicationUser>)ViewBag.RecentEmployees) { <tr><td><strong>@u.FullName</strong><small class="d-block text-muted">@u.Email</small></td><td>@u.JobRole</td><td>@u.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")</td></tr> }
+ </tbody></table></div></div></div>
+ <div class="col-lg-5"><div class="tf-card h-100"><h5 class="mb-3">HR workspace</h5>
+ <a class="admin-tool" asp-action="Employees"><i class="fa-solid fa-address-book"></i><span><b>Employee directory</b><small>Search employees and review account status</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+ <a class="admin-tool" asp-action="Performance"><i class="fa-solid fa-chart-column"></i><span><b>Team performance</b><small>Assigned, completed and overdue task overview</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+ <a class="admin-tool" asp-action="TimeReports"><i class="fa-regular fa-clock"></i><span><b>Time reports</b><small>Review time logged against tasks</small></span><i class="fa-solid fa-chevron-right ms-auto"></i></a>
+ <div class="alert alert-info small mt-3 mb-0"><i class="fa-solid fa-circle-info me-1"></i>Performance figures are operational indicators, not a standalone basis for employment decisions.</div>
+ </div></div>
+</div>
+@section Styles { <link rel="stylesheet" href="~/css/admin.css" asp-append-version="true" /> }

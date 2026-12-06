@@ -1,0 +1,156 @@
+@model TimeIndexVM
+@{
+    ViewData["Title"] = "Time Tracking";
+    var returnUrl = Context.Request.Path + Context.Request.QueryString;
+    var today = DateTime.UtcNow.Date;
+    var total = Model.Sheet.Sum(s => s.Minutes);
+}
+<div class="pg-head"><div><h1 class="pg-title">Time Tracking</h1><p class="pg-sub">Run a timer on a task or add time by hand. One timer at a time.</p></div></div>
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-5">
+        <div class="tf-card h-100 timer-card @(Model.Running != null ? "is-running" : "")">
+            <h6 class="mb-3">My timer</h6>
+            @if (Model.Running != null)
+            {
+                <div class="big-clock tf-timer-clock" data-start="@DateTime.SpecifyKind(Model.Running.StartedAt, DateTimeKind.Utc).ToString("o")">00:00:00</div>
+                <p class="mb-3">
+                    Working on
+                    @if (Model.RunningTask != null) { <a asp-controller="Tasks" asp-action="Details" asp-route-id="@Model.RunningTask.Id" class="fw-semibold">@Model.RunningTask.Title</a> }
+                    else { <b>a task</b> }
+                </p>
+                <form asp-action="Stop" method="post"><input type="hidden" name="returnUrl" value="@returnUrl" /><button class="btn btn-danger"><i class="fa-solid fa-stop me-2"></i>Stop timer</button></form>
+            }
+            else
+            {
+                <div class="big-clock text-muted">00:00:00</div>
+                <p class="text-muted mb-0">No timer is running. Start one from the list of your tasks.</p>
+            }
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="tf-card h-100">
+            <h6 class="mb-3">My open tasks <span class="count">@Model.MyOpenTasks.Count</span></h6>
+            @if (!Model.MyOpenTasks.Any())
+            {
+                <p class="text-muted small mb-0">No open task is assigned to you.</p>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table tf-table align-middle mb-0">
+                        <tbody>
+                        @foreach (var row in Model.MyOpenTasks)
+                        {
+                            var running = Model.Running != null && Model.Running.TaskItemId == row.Task.Id;
+                            <tr>
+                                <td><span class="key-badge">@row.Project.Key</span></td>
+                                <td><a asp-controller="Tasks" asp-action="Details" asp-route-id="@row.Task.Id" class="fw-semibold text-decoration-none">@row.Task.Title</a></td>
+                                <td><partial name="_StatusBadge" model="row.Task.Status" /></td>
+                                <td class="text-end">
+                                    @if (running) { <span class="chip chip-lead">Running</span> }
+                                    else
+                                    {
+                                        <form asp-action="Start" method="post" class="m-0">
+                                            <input type="hidden" name="taskId" value="@row.Task.Id" /><input type="hidden" name="returnUrl" value="@returnUrl" />
+                                            <button class="btn btn-sm btn-success"><i class="fa-solid fa-play me-1"></i>Start</button>
+                                        </form>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@if (Model.Selected == null)
+{
+    <div class="empty-state"><i class="fa-regular fa-clock"></i><p>You have no project yet, so there is no timesheet.</p></div>
+}
+else
+{
+    <div class="tf-card mb-3">
+        <form method="get" asp-action="Index" class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label small">Project</label>
+                <select name="projectId" class="form-select" onchange="this.form.submit()">
+                    @foreach (var p in Model.Projects) { <option value="@p.Project.Id" selected="@(p.Project.Id == Model.Selected.Project.Id)">@p.Project.Key · @p.Project.Name</option> }
+                </select>
+            </div>
+            <div class="col-md-3"><label class="form-label small">From</label><input type="date" name="from" class="form-control" value="@Model.From.ToString("yyyy-MM-dd")" /></div>
+            <div class="col-md-3"><label class="form-label small">To</label><input type="date" name="to" class="form-control" value="@Model.To.ToString("yyyy-MM-dd")" /></div>
+            <div class="col-md-2"><button class="btn btn-outline-primary w-100">Show</button></div>
+        </form>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-8">
+            <div class="tf-card p-0">
+                <div class="p-3 pb-0 d-flex justify-content-between align-items-center"><h6>Timesheet</h6><div class="d-flex gap-2 align-items-center"><b>@UserExtensions.Minutes(total) total</b><a class="btn btn-sm btn-outline-primary" asp-action="Export" asp-route-projectId="@Model.Selected.Project.Id" asp-route-from="@Model.From.ToString("yyyy-MM-dd")" asp-route-to="@Model.To.ToString("yyyy-MM-dd")"><i class="fa-solid fa-download me-1"></i>Export CSV</a></div></div>
+                @if (!Model.Sheet.Any())
+                {
+                    <p class="text-muted small p-3 pt-0 mb-0">No time was logged in this period.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table tf-table align-middle mb-0">
+                            <thead><tr><th>Date</th><th>Person</th><th>Task</th><th class="text-end">Time</th><th>Note</th></tr></thead>
+                            <tbody>
+                            @foreach (var s in Model.Sheet)
+                            {
+                                <tr>
+                                    <td class="text-nowrap">@s.Date.ToString("MMM dd")</td>
+                                    <td>@s.UserName</td>
+                                    <td><a asp-controller="Tasks" asp-action="Details" asp-route-id="@s.TaskId" class="text-decoration-none">@s.TaskTitle</a></td>
+                                    <td class="text-end text-nowrap">@UserExtensions.Minutes(s.Minutes)</td>
+                                    <td class="text-muted small">@s.Note</td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="tf-card mb-3">
+                <h6 class="mb-3">Per person</h6>
+                @foreach (var g in Model.Sheet.GroupBy(s => s.UserName).OrderByDescending(g => g.Sum(x => x.Minutes)))
+                {
+                    var minutes = g.Sum(x => x.Minutes);
+                    <div class="dash-progress">
+                        <div class="top"><span>@g.Key</span><span>@UserExtensions.Minutes(minutes)</span></div>
+                        <div class="bar"><i style="width:@(total == 0 ? 0 : (int)Math.Round(minutes * 100.0 / total))%;background:#6c5ce7"></i></div>
+                    </div>
+                }
+                @if (!Model.Sheet.Any()) { <p class="text-muted small mb-0">-</p> }
+            </div>
+
+            @if (Model.Selected.Tasks.Any(t => !t.IsArchived))
+            {
+                <div class="tf-card">
+                    <h6 class="mb-3">Add time manually</h6>
+                    <form asp-action="AddManual" method="post" class="row g-2">
+                        <input type="hidden" name="returnUrl" value="@returnUrl" />
+                        <div class="col-12">
+                            <select name="TaskId" class="form-select form-select-sm">
+                                @foreach (var tk in Model.Selected.Tasks.Where(x => !x.IsArchived)) { <option value="@tk.Id">@tk.Title</option> }
+                            </select>
+                        </div>
+                        <div class="col-6"><input type="date" name="Date" class="form-control form-control-sm" value="@today.ToString("yyyy-MM-dd")" max="@today.ToString("yyyy-MM-dd")" required /></div>
+                        <div class="col-6"><input type="number" name="Minutes" class="form-control form-control-sm" min="1" max="1440" placeholder="Minutes" required /></div>
+                        <div class="col-12"><input name="Note" class="form-control form-control-sm" placeholder="Note (optional)" maxlength="500" /></div>
+                        <div class="col-12"><button class="btn btn-sm btn-primary w-100">Add entry</button></div>
+                    </form>
+                </div>
+            }
+        </div>
+    </div>
+}
